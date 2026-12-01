@@ -309,6 +309,17 @@ export const CurrentSessionSchema = z.object({
 });
 export type CurrentSession = z.infer<typeof CurrentSessionSchema>;
 
+export const DoctorStateSchema = z.object({
+  hash: z.string(),
+  ranAt: z.string().nullable(),
+  denied: z.number().int(),
+  allowed: z.number().int(),
+  untested: z.number().int(),
+  rejected: z.number().int(),
+  sessionId: z.string().nullable(),
+  error: z.string().nullable(),
+});
+
 export const ForemanStateSchema = z.object({
   version: z.literal(1),
   pid: z.number().int(),
@@ -351,6 +362,11 @@ export const ForemanStateSchema = z.object({
   pausedUntil: z.string().nullable().default(null),
   /** Why dispatching is paused (`usage limit`); null when it is not. */
   pauseReason: z.string().nullable().default(null),
+  /**
+   * The last daemon-run `foreman doctor`: what it tested and what it found. Null until the
+   * daemon has run one; older state.json files predate the field and the default keeps them readable.
+   */
+  doctor: DoctorStateSchema.nullable().default(null),
 });
 export type ForemanState = z.infer<typeof ForemanStateSchema>;
 
@@ -394,6 +410,7 @@ export function initialState(o: {
     unfinished: null,
     board: null,
     budget: null,
+    doctor: null,
   };
 }
 

@@ -455,6 +455,8 @@
     if (r.orphan) rows.push({ cls: "bad", text: `child ${esc(r.orphan.pid)} still running for #${esc(r.orphan.issue)}`, fix: "" });
     if (r.unfinished) rows.push({ cls: "bad", text: `${esc(r.unfinished.mode)} bookkeeping unfinished for ${esc(r.unfinished.role)} #${esc(r.unfinished.issue)}`, fix: "run ctl abort" });
     if (r.stopping) rows.push({ cls: "warn", text: `${esc(r.stopping.mode)} requested at ${t(r.stopping.at)}`, fix: "" });
+    if (r.doctor?.error) rows.push({ cls: "warn", text: `doctor could not run: ${esc(r.doctor.error)}`, fix: "foreman doctor" });
+    else if (r.doctor?.ranAt && r.doctor.denied + r.doctor.untested + r.doctor.rejected > 0) rows.push({ cls: "bad", text: `doctor: ${esc(r.doctor.denied)} denied, ${esc(r.doctor.untested)} untested, ${esc(r.doctor.rejected)} rejected — a builder will block on these`, fix: "foreman doctor" });
     return rows;
   }
   const bannerHtml = (rows) => rows.map((b) => `<div class="banner ${b.cls}"><span>${b.text}</span>${b.fix ? `<span class="fix">${b.fix}</span>` : ""}</div>`).join("");

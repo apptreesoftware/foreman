@@ -39,6 +39,7 @@ const report: StatusReport = {
   lastPlan: ["plan#10"],
   board: null,
   budget: null,
+  doctor: null,
   attention: { needsYou: 0, waiting: 0, banners: [], waitRows: [] },
   instance: "widgets",
   theme: { current: "indigo", choices: ["indigo", "violet", "teal", "mono"] },
@@ -671,6 +672,10 @@ describe("web.html", () => {
     expect(html).toContain("run ctl abort");
     expect(html).toContain("no output for");
     expect(html).toContain("r.attention?.banners");
+  });
+  it("the page shows the doctor banner", () => {
+    expect(html).toContain("r.doctor");
+    expect(html).toContain("foreman doctor");
   });
   it("no longer has the old right-hand cards", () => {
     for (const id of ["tick", "recent", "phases", "owner"])

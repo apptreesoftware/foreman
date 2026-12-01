@@ -1,6 +1,7 @@
 import { type Attention, describeAttention } from "./attention.ts";
 import { overlayCurrent } from "./board.ts";
 import { formatBudget } from "./budget.ts";
+import { doctorStateLine } from "./doctor.ts";
 import { formatResetAt, USAGE_LIMIT_REASON } from "./session-end.ts";
 import { type SessionLogEntry, todayStats } from "./sessions.ts";
 import {
@@ -96,6 +97,8 @@ export interface StatusReport {
   lastPlan: string[] | null;
   board: Board | null;
   budget: BudgetReport | null;
+  /** The last daemon-run doctor; `formatStatus` and the page print it only when there is something to fix. */
+  doctor: ForemanState["doctor"];
   /** Badge counts, banners and the Waiting on rows, from the merged board. */
   attention: Attention;
   /** The instance name the page shows at the top of its sidebar. */
@@ -239,6 +242,7 @@ export function describeStatus(i: StatusInput): StatusReport {
     lastPlan: s?.lastPlan ?? null,
     board,
     budget: s?.budget ?? null,
+    doctor: s?.doctor ?? null,
     attention: describeAttention(board),
     instance: i.instance ?? "",
     theme: { current: s?.theme ?? pickTheme(i.instance ?? "", []), choices: THEMES },
@@ -328,6 +332,8 @@ export function formatStatus(r: StatusReport): string {
   else lines.push("phase  no approved phase in flight");
   if (r.board?.waiting.length)
     lines.push(`waiting  ${r.board.waiting.map((w) => w.detail).join(" · ")}`);
+  const doctor = doctorStateLine(r.doctor, r.instance);
+  if (doctor) lines.push(doctor);
   // Always printed, empty state included: an owner who cannot see this list does not know they
   // are the thing holding the queue up. The wait is a duration, not a clock time: these
   // rows routinely sit for days, and `hhmm` cannot say anything past 24h.

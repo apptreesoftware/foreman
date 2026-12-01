@@ -555,3 +555,28 @@ describe("live activity and board", () => {
     expect(formatStatus(describeStatus(input()))).toContain("phase  no approved phase in flight");
   });
 });
+
+describe("describeStatus doctor", () => {
+  const doctor = {
+    hash: "h",
+    ranAt: "2026-09-04T04:30:00.000Z",
+    denied: 3,
+    allowed: 5,
+    untested: 1,
+    rejected: 0,
+    sessionId: "7f1c0000",
+    error: null,
+  };
+  it("passes state.doctor through and prints one line when there is something to fix", () => {
+    const r = describeStatus(input({ instance: "mc", state: { ...state(), doctor } }));
+    expect(r.doctor).toEqual(doctor);
+    expect(formatStatus(r)).toContain("doctor: 3 denied, 1 untested  (run: foreman -p mc doctor)");
+  });
+  it("prints nothing for a clean run or no run", () => {
+    const clean = { ...doctor, denied: 0, untested: 0 };
+    expect(
+      formatStatus(describeStatus(input({ state: { ...state(), doctor: clean } }))),
+    ).not.toContain("doctor");
+    expect(describeStatus(input()).doctor).toBeNull();
+  });
+});

@@ -181,4 +181,22 @@ describe("schema v1 additions", () => {
     expect(s?.board).toBeNull();
     expect(s?.current?.activity).toBeNull();
   });
+  it("doctor is optional for older files and round-trips when set", () => {
+    const dir = mkdtempSync(join(tmpdir(), "tt-state-"));
+    const { doctor: _omit, ...older } = base();
+    writeFileSync(statePath(dir), JSON.stringify(older));
+    expect(readState(dir)?.doctor).toBeNull();
+    const doctor = {
+      hash: "h",
+      ranAt: "2026-12-01T00:00:00.000Z",
+      denied: 1,
+      allowed: 2,
+      untested: 0,
+      rejected: 0,
+      sessionId: "s",
+      error: null,
+    };
+    writeState(dir, { ...base(), doctor });
+    expect(readState(dir)?.doctor).toEqual(doctor);
+  });
 });

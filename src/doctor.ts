@@ -2,11 +2,13 @@ import { createHash, randomUUID } from "node:crypto";
 import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import type { z } from "zod";
 import type { ForemanConfig } from "./config.ts";
 import { childEnv, parseResult, type Spawner, trustWorktree } from "./dispatch.ts";
 import { writeSessionFiles } from "./prompts.ts";
 import type { RepoConfig } from "./repo-config.ts";
 import type { SessionLogEntry } from "./sessions.ts";
+import type { DoctorStateSchema } from "./state-file.ts";
 
 /** One command the doctor will try, and where it came from. */
 export interface Candidate {
@@ -337,17 +339,7 @@ export interface DoctorReport {
 }
 
 /** What `state.json` keeps of the last daemon-run doctor. */
-export interface DoctorState {
-  hash: string;
-  /** Null while the run the hash belongs to is still in flight. */
-  ranAt: string | null;
-  denied: number;
-  allowed: number;
-  untested: number;
-  rejected: number;
-  sessionId: string | null;
-  error: string | null;
-}
+export type DoctorState = z.infer<typeof DoctorStateSchema>;
 
 export function summarize(
   r: DoctorReport,

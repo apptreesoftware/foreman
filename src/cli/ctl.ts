@@ -59,6 +59,7 @@ export async function runCtl(
       repo: cfg.repo,
       configModel: cfg.model,
       modelChoices: repo.models,
+      instance: instance.name,
     });
   }
 
