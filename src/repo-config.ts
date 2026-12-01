@@ -28,6 +28,18 @@ const LimitsSchema = z
   })
   .strict();
 
+/**
+ * What `foreman doctor` tests against the composed permissions. `commands` are the ones the
+ * repository expects its roles to run; `setup` and `checks` are always tested too.
+ */
+const DoctorSchema = z
+  .object({
+    commands: z.array(z.string()).default([]),
+    /** How many of the most recent sessions' transcripts to mine for past denials; 0 disables. */
+    replaySessions: z.number().int().min(0).default(20),
+  })
+  .strict();
+
 export const RepoConfigSchema = z
   .object({
     /** Run once when a worktree is created; null skips it. */
@@ -48,6 +60,7 @@ export const RepoConfigSchema = z
     limits: LimitsSchema.prefault({}),
     /** The page's model buttons and the accepted `model:<name>` labels. */
     models: z.array(z.string().min(1)).min(1).default(["opus", "sonnet", "haiku", "fable"]),
+    doctor: DoctorSchema.prefault({}),
     /**
      * The branch the foreman builds into: worktrees start from it, PRs target it, and PRs aimed
      * anywhere else are ignored. Absent means the repository's GitHub default branch.

@@ -58,6 +58,17 @@ describe("repo config", () => {
     const dir = repo('{"cheks": []}');
     expect(() => loadRepoConfig(dir)).toThrow(join(dir, ".foreman", "config.json"));
   });
+  it("doctor defaults to no declared commands and 20 replay sessions", () => {
+    const d = defaultRepoConfig();
+    expect(d.doctor).toEqual({ commands: [], replaySessions: 20 });
+  });
+  it("doctor accepts commands and replaySessions, and refuses unknown keys", () => {
+    const ok = loadRepoConfig(
+      repo('{"doctor":{"commands":["acme validate config/"],"replaySessions":0}}'),
+    );
+    expect(ok.doctor).toEqual({ commands: ["acme validate config/"], replaySessions: 0 });
+    expect(() => loadRepoConfig(repo('{"doctor":{"cmds":[]}}'))).toThrow(/doctor/);
+  });
 });
 
 describe("targetBranch", () => {
