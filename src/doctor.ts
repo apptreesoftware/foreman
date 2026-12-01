@@ -109,7 +109,7 @@ export function scanBashCalls(lines: string[]): BashCall[] {
       if (!b || typeof b !== "object") continue;
       if (j.type === "assistant" && b.type === "tool_use" && b.name === "Bash") {
         const command = (b.input as { command?: unknown } | undefined)?.command;
-        if (typeof b.id === "string" && typeof command === "string") {
+        if (typeof b.id === "string" && typeof command === "string" && !calls.has(b.id)) {
           calls.set(b.id, { command, denied: false, resolved: false });
           order.push(b.id);
         }
@@ -167,21 +167,67 @@ export function replayCandidates(
   return out;
 }
 
-/** Claude Code's Bash tool needs a real shell; a stubbed `sh` would break every call. */
-export const NEVER_STUBBED = new Set(["sh", "bash", "zsh"]);
+/**
+ * Never shadowed by a stub: Claude Code's Bash tool needs a real shell (a stubbed `sh` would
+ * break every call), and the probe is `claude` itself, launched through `PATH` and possibly as a
+ * `node` script, so a stub of either would catch the launch instead of running it.
+ */
+export const NEVER_STUBBED = new Set(["sh", "bash", "zsh", "node", "claude"]);
 
 /**
- * The first word of every simple command in every candidate — after `&&`, `||`, `;` and `|`
- * too — so a compound `setup` line runs nothing real either. Words that are not plain program
- * names (`{`, `[`, a path) are skipped: they are shell syntax or already rejected.
+ * Where one simple command ends and the next begins: `&&`, `||`, `;`, `|`, `&`, newline and the
+ * grouping characters. An `&` inside a redirect (`2>&1`, `<&0`, `&>`) is not a separator.
+ */
+const SEPARATORS = /&&|\|\||;|\||(?<![<>])&(?!>)|\n|[(){}]/;
+
+/** Each simple command of a line, trimmed, as written (assignments and wrappers kept). */
+export function commandParts(command: string): string[] {
+  return command
+    .split(SEPARATORS)
+    .map((p) => p.trim())
+    .filter((p) => p !== "");
+}
+
+const WRAPPERS = new Set(["time", "command", "exec", "nohup", "env"]);
+const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
+const PROGRAM_NAME = /^[A-Za-z0-9][A-Za-z0-9._+-]*$/;
+
+/**
+ * The program each simple command runs, distinct, in order of first appearance: leading
+ * `NAME=value` assignments and the wrappers `time`, `command`, `exec`, `nohup` and `env` (with
+ * any `-flag` after `env`) are skipped. A word that is not a plain program name (`.`, `[`, `-`,
+ * a path) is dropped: it is shell syntax, or a candidate already rejected.
+ */
+export function commandWords(command: string): string[] {
+  const out: string[] = [];
+  for (const part of commandParts(command)) {
+    const words = part.split(/\s+/);
+    let i = 0;
+    let afterEnv = false;
+    for (; i < words.length; i++) {
+      const w = words[i] ?? "";
+      if (ASSIGNMENT.test(w)) continue;
+      if (afterEnv && w.startsWith("-")) continue;
+      if (WRAPPERS.has(w)) {
+        afterEnv = w === "env";
+        continue;
+      }
+      break;
+    }
+    const word = words[i];
+    if (word !== undefined && PROGRAM_NAME.test(word) && !out.includes(word)) out.push(word);
+  }
+  return out;
+}
+
+/**
+ * Every program any candidate runs, at every command position, so a compound `setup` line runs
+ * nothing real either. The shells, `node` and `claude` are left alone (see `NEVER_STUBBED`).
  */
 export function stubNames(candidates: Candidate[]): string[] {
   const names = new Set<string>();
   for (const c of candidates)
-    for (const segment of c.command.split(/&&|\|\||;|\|/)) {
-      const word = segment.trim().split(/\s+/)[0] ?? "";
-      if (word && !NEVER_STUBBED.has(word) && /^[A-Za-z0-9._-]+$/.test(word)) names.add(word);
-    }
+    for (const word of commandWords(c.command)) if (!NEVER_STUBBED.has(word)) names.add(word);
   return [...names].sort();
 }
 
@@ -239,24 +285,25 @@ export function classify(candidates: Candidate[], lines: string[]): Classificati
 }
 
 /**
- * The allow line to add: the first two words with a wildcard tail, as the base settings are
- * written (`Bash(gh pr create*)`). A command of one or two words gets the exact-or-longer form,
- * because `Bash(yarn compile *)` would not match a bare `yarn compile`.
+ * The allow line for ONE simple command: its first two words in the colon form, which Claude
+ * Code documents as "this command and its arguments", so `Bash(acme build:*)` covers both
+ * `acme build` and `acme build --watch`. A compound line is split by the caller first.
  */
 export function suggestAllow(command: string): string {
-  const words = command.trim().split(/\s+/);
-  const prefix = words.slice(0, 2).join(" ");
-  return words.length > 2 ? `Bash(${prefix} *)` : `Bash(${prefix}*)`;
+  const prefix = command.trim().split(/\s+/).slice(0, 2).join(" ");
+  return `Bash(${prefix}:*)`;
 }
 
 /**
  * The first `Bash(...)` rule whose pattern covers the command, by Claude Code's documented
- * prefix semantics: `x *` and `x:*` match `x` and `x <anything>`, `x*` matches `x<anything>`,
- * a bare pattern matches exactly. Rules for other tools never match a command.
+ * prefix semantics: a bare `Bash` matches every command; `x *` and `x:*` are treated alike and
+ * match `x` exactly or `x <arguments>`; `x*` matches `x<anything>`; any other pattern matches
+ * exactly. Rules for other tools never match a command.
  */
 export function matchingRule(command: string, rules: string[]): string | null {
   const c = command.trim();
   for (const rule of rules) {
+    if (rule === "Bash") return rule;
     const m = /^Bash\((.*)\)$/.exec(rule);
     if (!m) continue;
     const pat = m[1] ?? "";
@@ -312,18 +359,41 @@ export function summarize(
 
 const hint = (instance: string) => `(run: foreman -p ${instance} doctor)`;
 
-/** Why a denied candidate was denied, and what to do: the one line under it in the report. */
-function adviceFor(command: string, allow: string[], deny: string[]): string {
-  const denyRule = matchingRule(command, deny);
-  if (denyRule) return `denied by rule ${denyRule}; a deny rule wins, an allow line cannot help`;
-  const allowRule = matchingRule(command, allow);
-  if (allowRule)
-    return `already allowed by rule ${allowRule} yet denied; check user settings and hooks`;
-  return `add to .foreman/settings.json allow:  "${suggestAllow(command)}"`;
+/**
+ * Why a denied candidate was denied, and what to do: the lines under it in the report. Claude
+ * Code checks each simple command of a compound line on its own, so the advice is per part: a
+ * deny rule on any part is named, and every part no allow rule covers gets its own allow line.
+ */
+function adviceFor(command: string, allow: string[], deny: string[]): string[] {
+  const lines: string[] = [];
+  const uncovered: string[] = [];
+  let allowRule: string | null = null;
+  for (const part of commandParts(command)) {
+    const denyRule = matchingRule(part, deny);
+    if (denyRule) {
+      lines.push(`denied by rule ${denyRule}; a deny rule wins, an allow line cannot help`);
+      continue;
+    }
+    const rule = matchingRule(part, allow);
+    if (rule === null) uncovered.push(part);
+    else allowRule ??= rule;
+  }
+  for (const part of uncovered)
+    lines.push(`add to .foreman/settings.json allow:  "${suggestAllow(part)}"`);
+  if (lines.length === 0 && allowRule !== null)
+    lines.push(`already allowed by rule ${allowRule} yet denied; check user settings and hooks`);
+  return lines;
 }
 
+const rejectedRows = (rejected: Rejected[]) =>
+  rejected.flatMap((x) => [`  ${x.command}    ${x.source}`, `    ${x.reason}`]);
+
 export function renderReport(r: DoctorReport, instance: string): string {
-  if (r.error !== null) return `doctor could not run: ${r.error}  ${hint(instance)}\n`;
+  if (r.error !== null) {
+    const failed = [`doctor could not run: ${r.error}  ${hint(instance)}`];
+    if (r.rejected.length > 0) failed.push("", "rejected", ...rejectedRows(r.rejected));
+    return `${failed.join("\n")}\n`;
+  }
   const s = summarize(r);
   const session = r.sessionId
     ? `  (session ${r.sessionId.slice(0, 8)}, ${r.durationMinutes} min)`
@@ -341,7 +411,7 @@ export function renderReport(r: DoctorReport, instance: string): string {
       .filter((x) => x.verdict === "denied")
       .flatMap((x) => [
         `  ${x.command}    ${x.source}`,
-        `    ${adviceFor(x.command, r.allow, r.deny)}`,
+        ...adviceFor(x.command, r.allow, r.deny).map((a) => `    ${a}`),
       ]),
   );
   section(
@@ -350,10 +420,7 @@ export function renderReport(r: DoctorReport, instance: string): string {
       .filter((x) => x.verdict === "untested")
       .map((x) => `  ${x.command}    ${x.source}   (session never ran it)`),
   );
-  section(
-    "rejected",
-    r.rejected.flatMap((x) => [`  ${x.command}    ${x.source}`, `    ${x.reason}`]),
-  );
+  section("rejected", rejectedRows(r.rejected));
   section(
     "unexpected",
     r.unexpected.map((c) => `  ${c}`),
@@ -369,14 +436,20 @@ export function exitCodeFor(r: DoctorReport): 0 | 1 | 2 {
 }
 
 /**
- * What a doctor run depends on: the clone's `.foreman/settings.json` text (null when absent) and
- * the config keys that feed the candidate list. Same inputs, same hash, no new run.
+ * What a doctor run depends on: the clone's `.foreman/settings.json` text (null when absent), the
+ * base headless settings it is composed onto, and the config keys that feed the candidate list.
+ * Same inputs, same hash, no new run.
  */
-export function doctorHash(settingsText: string | null, repo: RepoConfig): string {
+export function doctorHash(
+  settingsText: string | null,
+  repo: RepoConfig,
+  baseSettingsText = "",
+): string {
   return createHash("sha256")
     .update(
       JSON.stringify({
         settings: settingsText,
+        base: baseSettingsText,
         doctor: repo.doctor,
         setup: repo.setup,
         checks: repo.checks,

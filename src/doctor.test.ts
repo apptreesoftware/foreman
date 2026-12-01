@@ -5,6 +5,8 @@ import { describe, expect, it } from "vitest";
 import {
   classify,
   collectCandidates,
+  commandParts,
+  commandWords,
   type DoctorReport,
   deniedCommandsFromTranscript,
   doctorHash,
@@ -13,6 +15,7 @@ import {
   EXPANSION_ADVICE,
   exitCodeFor,
   matchingRule,
+  NEVER_STUBBED,
   rejectReason,
   renderReport,
   replayCandidates,
@@ -36,6 +39,7 @@ describe("rejectReason", () => {
     expect(rejectReason("grep 'foo$' file")).toBeNull();
   });
   it("rejects shell expansion of every spelling", () => {
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: a literal shell expansion is the point
     for (const c of ["echo $APP", "echo ${APP}", "echo $(date)", "echo `date`", "kill $!"])
       expect(rejectReason(c)).toBe(EXPANSION_ADVICE);
   });
@@ -113,6 +117,10 @@ describe("scanBashCalls", () => {
       { command: "cat x", denied: true },
     ]);
   });
+  it("a repeated tool_use id keeps the first call", () => {
+    const lines = [toolUse("t1", "one"), toolUse("t1", "two"), toolResult("t1", "ok")];
+    expect(scanBashCalls(lines)).toEqual([{ command: "one", denied: false }]);
+  });
   it("a tool_use with no result (session killed) is left out", () => {
     expect(scanBashCalls([toolUse("t1", "yarn test")])).toEqual([]);
   });
@@ -178,6 +186,41 @@ describe("replayCandidates", () => {
   });
 });
 
+describe("commandWords", () => {
+  it("skips assignments and wrappers, splits on every separator, drops non-names", () => {
+    expect(commandWords("FOO=1 acme publish")).toEqual(["acme"]);
+    expect(commandWords("time acme push")).toEqual(["acme"]);
+    expect(commandWords("command acme x")).toEqual(["acme"]);
+    expect(commandWords("env -i acme")).toEqual(["acme"]);
+    expect(commandWords("(acme deploy)")).toEqual(["acme"]);
+    expect(commandWords("a\nb")).toEqual(["a", "b"]);
+    expect(commandWords("x & y")).toEqual(["x", "y"]);
+    expect(commandWords(". ./env.sh && yarn")).toEqual(["yarn"]);
+    expect(commandWords("[ -f x ] && cp a b")).toEqual(["cp"]);
+  });
+  it("distinct, in order of first appearance", () => {
+    expect(commandWords("b x; a y | b z")).toEqual(["b", "a"]);
+  });
+  it("a file-descriptor redirect is not a separator", () => {
+    expect(commandWords("acme build 2>&1 | tee log")).toEqual(["acme", "tee"]);
+    expect(commandWords("acme build &> log")).toEqual(["acme"]);
+  });
+});
+
+describe("commandParts", () => {
+  it("each simple command as written, assignments and wrappers kept", () => {
+    expect(commandParts("cd x && FOO=1 acme use prod")).toEqual(["cd x", "FOO=1 acme use prod"]);
+    expect(commandParts("{ a; b || c; } | d &\n(e)")).toEqual(["a", "b", "c", "d", "e"]);
+  });
+});
+
+describe("NEVER_STUBBED", () => {
+  it("the shells, node and claude: the probe itself launches through PATH", () => {
+    for (const n of ["sh", "bash", "zsh", "node", "claude"])
+      expect(NEVER_STUBBED.has(n)).toBe(true);
+  });
+});
+
 describe("stubNames", () => {
   it("one name per distinct command word, at every command position, shells excluded", () => {
     const names = stubNames([
@@ -191,6 +234,13 @@ describe("stubNames", () => {
       { command: "bash -c true | tee out", source: "declared" },
     ]);
     expect(names).toEqual(["acme", "cp", "tee", "true", "yarn"]);
+  });
+  it("wrapped and prefixed commands are stubbed; node and claude never", () => {
+    const names = stubNames([
+      { command: "FOO=1 time acme publish && (env -i zed run)", source: "declared" },
+      { command: "node x.js; claude -p hi", source: "declared" },
+    ]);
+    expect(names).toEqual(["acme", "zed"]);
   });
 });
 
@@ -255,11 +305,11 @@ describe("classify", () => {
 });
 
 describe("suggestAllow", () => {
-  it("two-word prefix with a wildcard tail; shorter commands get an exact-or-longer rule", () => {
-    expect(suggestAllow("acme list data --app x")).toBe("Bash(acme list *)");
-    expect(suggestAllow("yarn compile")).toBe("Bash(yarn compile*)");
-    expect(suggestAllow("uuidgen")).toBe("Bash(uuidgen*)");
-    expect(suggestAllow("sh tools/validate.sh")).toBe("Bash(sh tools/validate.sh*)");
+  it("the first two words in the colon form: this command and its arguments", () => {
+    expect(suggestAllow("acme list data --app x")).toBe("Bash(acme list:*)");
+    expect(suggestAllow("yarn compile")).toBe("Bash(yarn compile:*)");
+    expect(suggestAllow("uuidgen")).toBe("Bash(uuidgen:*)");
+    expect(suggestAllow("sh tools/validate.sh")).toBe("Bash(sh tools/validate.sh:*)");
   });
 });
 
@@ -282,6 +332,9 @@ describe("matchingRule", () => {
     expect(matchingRule("pwd", rules)).toBe("Bash(pwd)");
     expect(matchingRule("pwd -P", rules)).toBeNull();
     expect(matchingRule("cat ~/.ssh/id", rules)).toBeNull();
+  });
+  it("a bare Bash rule matches every command", () => {
+    expect(matchingRule("anything at all", ["Read(x)", "Bash"])).toBe("Bash");
   });
 });
 
@@ -317,7 +370,7 @@ describe("renderReport", () => {
       "doctor: 2 denied, 1 allowed, 1 untested, 1 rejected  (session 7f1c0000, 0.4 min)",
     );
     expect(text).toContain("  acme list data --app x");
-    expect(text).toContain('add to .foreman/settings.json allow:  "Bash(acme list *)"');
+    expect(text).toContain('add to .foreman/settings.json allow:  "Bash(acme list:*)"');
     expect(text).toContain("acme use prod");
     expect(text).toContain(
       "denied by rule Bash(acme use *); a deny rule wins, an allow line cannot help",
@@ -338,6 +391,44 @@ describe("renderReport", () => {
     expect(renderReport(report({ sessionId: null, error: "claude exited 1: boom" }), "mc")).toBe(
       "doctor could not run: claude exited 1: boom  (run: foreman -p mc doctor)\n",
     );
+  });
+  it("a failed run still lists the rejected candidates", () => {
+    const text = renderReport(
+      report({
+        sessionId: null,
+        error: "boom",
+        rejected: [{ command: "echo $APP", source: "declared", reason: EXPANSION_ADVICE }],
+      }),
+      "mc",
+    );
+    expect(text).toBe(
+      `doctor could not run: boom  (run: foreman -p mc doctor)\n\nrejected\n  echo $APP    declared\n    ${EXPANSION_ADVICE}\n`,
+    );
+  });
+  it("advises per simple command: a deny on one part is named", () => {
+    const text = renderReport(
+      report({
+        deny: ["Bash(acme use *)"],
+        results: [{ command: "cd x && acme use prod", source: "declared", verdict: "denied" }],
+      }),
+      "mc",
+    );
+    expect(text).toContain(
+      "denied by rule Bash(acme use *); a deny rule wins, an allow line cannot help",
+    );
+  });
+  it("suggests an allow line only for the parts no allow rule covers", () => {
+    const text = renderReport(
+      report({
+        allow: ["Bash(cp *)"],
+        deny: [],
+        results: [{ command: "yarn install && cp a b", source: "declared", verdict: "denied" }],
+      }),
+      "mc",
+    );
+    expect(text).toContain('add to .foreman/settings.json allow:  "Bash(yarn install:*)"');
+    expect(text).not.toContain("Bash(cp a:*)");
+    expect(text).not.toContain("already allowed");
   });
   it("says that a command already covered by an allow rule was still denied", () => {
     const text = renderReport(
@@ -386,6 +477,11 @@ describe("doctorHash", () => {
     ).not.toBe(base);
     expect(doctorHash('{"allow":[]}', repo({ models: ["haiku"] }))).toBe(base);
     expect(base).toMatch(/^[0-9a-f]{64}$/);
+  });
+  it("changes with the base settings text", () => {
+    const a = doctorHash("{}", defaultRepoConfig());
+    expect(doctorHash("{}", defaultRepoConfig(), "")).toBe(a);
+    expect(doctorHash("{}", defaultRepoConfig(), '{"deny":["Bash(x *)"]}')).not.toBe(a);
   });
 });
 
