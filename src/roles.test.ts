@@ -42,13 +42,13 @@ describe("role prompts", () => {
   });
   /**
    * Claude Code's own checks under `dontAsk`, which no allow line overrides: a `>` redirect, an
-   * unquoted glob beside a write command, any read under `~/.claude/`, and any `rm` except the
+   * glob beside a write command (quoted or not), any read under `~/.claude/`, and any `rm` except the
    * one exact form the base settings allow.
    */
   it("names the denials that no allow line can lift", () => {
     expect(groundRules).toContain("**Never redirect output to a file**");
     expect(groundRules).toContain("pipe through `tee <file>`");
-    expect(groundRules).toContain("**Quote globs, or list files explicitly**");
+    expect(groundRules).toContain("**Never put a glob next to anything that writes**");
     expect(groundRules).toContain("**Everything under `~/.claude/` is off-limits**");
     expect(groundRules).toContain(
       "Remove it afterwards with exactly `rm .gh-body.md`; that exact command is allowed, nothing else under `rm` is.",
