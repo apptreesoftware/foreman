@@ -22,6 +22,7 @@ import {
   NEVER_STUBBED,
   rejectReason,
   renderReport,
+  renderUnique,
   replayCandidates,
   runDoctor,
   scanBashCalls,
@@ -30,6 +31,7 @@ import {
   suggestAllow,
   summarize,
   UNSTUBBED_CODE_ADVICE,
+  uniqueRules,
   writeStubs,
 } from "./doctor.ts";
 import { realExec } from "./exec.ts";
@@ -617,6 +619,131 @@ describe("renderReport", () => {
     expect(text).toContain(
       "already allowed by rule Bash(acme list *) yet denied; check user settings and hooks",
     );
+  });
+});
+
+const denied = (command: string) => ({ command, source: "declared", verdict: "denied" as const });
+
+describe("uniqueRules", () => {
+  it("groups denials by their allow line, counted once per command, most first", () => {
+    const u = uniqueRules(
+      report({
+        results: [
+          denied("acme session start --app x"),
+          denied("acme session stop"),
+          denied("acme collection ls && jq -c ."),
+          // two parts, one rule: one command
+          denied("acme session start; acme session stop"),
+          { command: "acme session list", source: "declared", verdict: "allowed" },
+          { command: "acme session show", source: "declared", verdict: "untested" },
+        ],
+      }),
+    );
+    expect(u).toEqual({
+      allow: [
+        { rule: "Bash(acme session:*)", commands: 3 },
+        { rule: "Bash(acme collection:*)", commands: 1 },
+        { rule: "Bash(jq -c:*)", commands: 1 },
+      ],
+      deny: [],
+    });
+  });
+  it("a part a deny rule matches counts that deny rule, not an allow line", () => {
+    const u = uniqueRules(
+      report({
+        results: [
+          denied("acme use prod"),
+          denied("acme use dev && acme build"),
+          denied("acme use prod; acme use dev"),
+        ],
+      }),
+    );
+    expect(u).toEqual({
+      allow: [{ rule: "Bash(acme build:*)", commands: 1 }],
+      deny: [{ rule: "Bash(acme use *)", commands: 3 }],
+    });
+  });
+  it("skips parts an allow rule covers and parts that are not a program", () => {
+    const u = uniqueRules(
+      report({
+        results: [
+          denied("git status && acme build"),
+          denied('[ -f x ] && "quoted" && acme build --watch'),
+          denied("git log"),
+        ],
+      }),
+    );
+    expect(u).toEqual({ allow: [{ rule: "Bash(acme build:*)", commands: 2 }], deny: [] });
+  });
+  it("equal counts sort alphabetically; nothing denied is empty", () => {
+    const u = uniqueRules(report({ results: [denied("zz top"), denied("aa bottom")] }));
+    expect(u.allow.map((x) => x.rule)).toEqual(["Bash(aa bottom:*)", "Bash(zz top:*)"]);
+    expect(uniqueRules(report())).toEqual({ allow: [], deny: [] });
+  });
+});
+
+describe("renderUnique", () => {
+  it("the distinct allow lines, then the deny rules, counts right-aligned in one column", () => {
+    const results = [
+      ...Array.from({ length: 12 }, (_, i) => denied(`acme session start ${i}`)),
+      denied("acme collection ls"),
+      denied("jq -c ."),
+      denied("acme use prod"),
+      denied("acme use dev"),
+      denied("acme use x"),
+      { command: "git status", source: "declared", verdict: "allowed" as const },
+      { command: "sh tools/x.sh", source: "declared", verdict: "untested" as const },
+    ];
+    const text = renderUnique(
+      report({
+        results,
+        rejected: [{ command: "echo $APP", source: "declared", reason: EXPANSION_ADVICE }],
+      }),
+      "mc",
+    );
+    expect(text).toBe(
+      [
+        "doctor: 17 denied, 1 allowed, 1 untested, 1 rejected  (session 7f1c0000, 0.4 min)",
+        "",
+        "add to .foreman/settings.json allow:",
+        '  "Bash(acme session:*)"       12 commands',
+        '  "Bash(acme collection:*)"     1 command',
+        '  "Bash(jq -c:*)"               1 command',
+        "",
+        "denied by a deny rule (an allow line cannot help):",
+        "  Bash(acme use *)              3 commands",
+        "",
+      ].join("\n"),
+    );
+  });
+  it("omits an empty group; nothing denied is the summary line alone", () => {
+    expect(renderUnique(report({ results: [denied("acme use prod")] }), "mc")).toBe(
+      [
+        "doctor: 1 denied, 0 allowed, 0 untested, 0 rejected  (session 7f1c0000, 0.4 min)",
+        "",
+        "denied by a deny rule (an allow line cannot help):",
+        "  Bash(acme use *)    1 command",
+        "",
+      ].join("\n"),
+    );
+    expect(
+      renderUnique(
+        report({ results: [{ command: "ls", source: "checks", verdict: "allowed" }] }),
+        "mc",
+      ),
+    ).toBe("doctor: 0 denied, 1 allowed, 0 untested, 0 rejected  (session 7f1c0000, 0.4 min)\n");
+  });
+  it("a failed run is the could-not-run line alone, without the rejected section", () => {
+    expect(
+      renderUnique(
+        report({
+          sessionId: null,
+          error: "claude exited 1: boom",
+          rejected: [{ command: "echo $APP", source: "declared", reason: EXPANSION_ADVICE }],
+        }),
+        "mc",
+      ),
+    ).toBe("doctor could not run: claude exited 1: boom  (run: foreman -p mc doctor)\n");
   });
 });
 

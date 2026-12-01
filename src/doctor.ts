@@ -505,8 +505,13 @@ export const NO_ALLOW_LINE_ADVICE =
 
 const addAllow = (rule: string) => `add to .foreman/settings.json allow:  "${rule}"`;
 
-function adviceFor(command: string, allow: string[], deny: string[]): string[] {
-  const lines: string[] = [];
+/**
+ * One denied command's simple commands sorted by what they need: the deny rule each matched part
+ * hit, the parts no allow rule covers that name a real program, the count of parts that are
+ * shell syntax rather than a program, and the first allow rule that did cover a part.
+ */
+function partVerdicts(command: string, allow: string[], deny: string[]) {
+  const denyRules: string[] = [];
   const uncovered: string[] = [];
   let skipped = 0;
   let allowRule: string | null = null;
@@ -514,7 +519,7 @@ function adviceFor(command: string, allow: string[], deny: string[]): string[] {
   for (const part of parts) {
     const denyRule = matchingRule(part, deny);
     if (denyRule) {
-      lines.push(`denied by rule ${denyRule}; a deny rule wins, an allow line cannot help`);
+      denyRules.push(denyRule);
       continue;
     }
     const rule = matchingRule(part, allow);
@@ -523,6 +528,14 @@ function adviceFor(command: string, allow: string[], deny: string[]): string[] {
     else if (PROGRAM_NAME.test(programWords(part)[0] ?? "")) uncovered.push(part);
     else skipped++;
   }
+  return { parts, denyRules, uncovered, skipped, allowRule };
+}
+
+function adviceFor(command: string, allow: string[], deny: string[]): string[] {
+  const { parts, denyRules, uncovered, skipped, allowRule } = partVerdicts(command, allow, deny);
+  const lines = denyRules.map(
+    (rule) => `denied by rule ${rule}; a deny rule wins, an allow line cannot help`,
+  );
   for (const part of uncovered) lines.push(addAllow(suggestAllow(part)));
   if (lines.length === 0 && skipped > 0) {
     const first = programWords(parts[0] ?? "")[0] ?? "";
@@ -530,6 +543,41 @@ function adviceFor(command: string, allow: string[], deny: string[]): string[] {
   } else if (lines.length === 0 && allowRule !== null)
     lines.push(`already allowed by rule ${allowRule} yet denied; check user settings and hooks`);
   return lines;
+}
+
+export interface UniqueRule {
+  rule: string;
+  /** How many distinct denied commands need this rule (or were refused by it). */
+  commands: number;
+}
+export interface UniqueRules {
+  allow: UniqueRule[];
+  deny: UniqueRule[];
+}
+
+/**
+ * Every denied command reduced to the distinct rules behind it: the allow line each uncovered
+ * part needs (`suggestAllow`), and the deny rule each refused part hit. A rule counts each command
+ * once, however many of its parts map to it. Most commands first, then alphabetical. Parts an
+ * allow rule already covers, and parts that are shell syntax rather than a program, add nothing.
+ */
+export function uniqueRules(r: DoctorReport): UniqueRules {
+  const allow = new Map<string, number>();
+  const deny = new Map<string, number>();
+  const bump = (m: Map<string, number>, rules: Iterable<string>) => {
+    for (const rule of new Set(rules)) m.set(rule, (m.get(rule) ?? 0) + 1);
+  };
+  for (const x of r.results) {
+    if (x.verdict !== "denied") continue;
+    const v = partVerdicts(x.command, r.allow, r.deny);
+    bump(deny, v.denyRules);
+    bump(allow, v.uncovered.map(suggestAllow));
+  }
+  const sorted = (m: Map<string, number>) =>
+    [...m]
+      .map(([rule, commands]) => ({ rule, commands }))
+      .sort((a, b) => b.commands - a.commands || (a.rule < b.rule ? -1 : a.rule > b.rule ? 1 : 0));
+  return { allow: sorted(allow), deny: sorted(deny) };
 }
 
 const DISPLAY_WIDTH = 110;
@@ -543,19 +591,24 @@ function oneLine(command: string): string {
 const rejectedRows = (rejected: Rejected[]) =>
   rejected.flatMap((x) => [`  ${oneLine(x.command)}    ${x.source}`, `    ${x.reason}`]);
 
-export function renderReport(r: DoctorReport, instance: string): string {
-  if (r.error !== null) {
-    const failed = [`doctor could not run: ${r.error}  ${hint(instance)}`];
-    if (r.rejected.length > 0) failed.push("", "rejected", ...rejectedRows(r.rejected));
-    return `${failed.join("\n")}\n`;
-  }
+const couldNotRun = (r: DoctorReport, instance: string) =>
+  `doctor could not run: ${r.error}  ${hint(instance)}`;
+
+function summaryLine(r: DoctorReport): string {
   const s = summarize(r);
   const session = r.sessionId
     ? `  (session ${r.sessionId.slice(0, 8)}, ${r.durationMinutes} min)`
     : "";
-  const lines = [
-    `doctor: ${s.denied} denied, ${s.allowed} allowed, ${s.untested} untested, ${s.rejected} rejected${session}`,
-  ];
+  return `doctor: ${s.denied} denied, ${s.allowed} allowed, ${s.untested} untested, ${s.rejected} rejected${session}`;
+}
+
+export function renderReport(r: DoctorReport, instance: string): string {
+  if (r.error !== null) {
+    const failed = [couldNotRun(r, instance)];
+    if (r.rejected.length > 0) failed.push("", "rejected", ...rejectedRows(r.rejected));
+    return `${failed.join("\n")}\n`;
+  }
+  const lines = [summaryLine(r)];
   const section = (title: string, rows: string[]) => {
     if (rows.length === 0) return;
     lines.push("", title, ...rows);
@@ -580,6 +633,38 @@ export function renderReport(r: DoctorReport, instance: string): string {
     "unexpected",
     r.unexpected.map((c) => `  ${oneLine(c)}`),
   );
+  return `${lines.join("\n")}\n`;
+}
+
+/**
+ * `doctor --unique`: the summary line, then each distinct allow line the denials need and each
+ * deny rule that refused one, with how many commands it accounts for, counts right-aligned in
+ * one column across both groups. A failed run is the could-not-run line alone.
+ */
+export function renderUnique(r: DoctorReport, instance: string): string {
+  if (r.error !== null) return `${couldNotRun(r, instance)}\n`;
+  const u = uniqueRules(r);
+  const rows = [
+    ...u.allow.map((x) => ({ label: `"${x.rule}"`, n: x.commands })),
+    ...u.deny.map((x) => ({ label: x.rule, n: x.commands })),
+  ];
+  const labelWidth = Math.max(0, ...rows.map((x) => x.label.length));
+  const countWidth = Math.max(0, ...rows.map((x) => String(x.n).length));
+  const row = (label: string, n: number) =>
+    `  ${label.padEnd(labelWidth)}    ${String(n).padStart(countWidth)} command${n === 1 ? "" : "s"}`;
+  const lines = [summaryLine(r)];
+  if (u.allow.length > 0)
+    lines.push(
+      "",
+      "add to .foreman/settings.json allow:",
+      ...u.allow.map((x) => row(`"${x.rule}"`, x.commands)),
+    );
+  if (u.deny.length > 0)
+    lines.push(
+      "",
+      "denied by a deny rule (an allow line cannot help):",
+      ...u.deny.map((x) => row(x.rule, x.commands)),
+    );
   return `${lines.join("\n")}\n`;
 }
 

@@ -1,5 +1,5 @@
 import { loadConfig } from "../config.ts";
-import { exitCodeFor, realDoctor, renderReport } from "../doctor.ts";
+import { exitCodeFor, realDoctor, renderReport, renderUnique, uniqueRules } from "../doctor.ts";
 import { realExec } from "../exec.ts";
 import { GitHub } from "../github.ts";
 import type { Instance } from "../instance.ts";
@@ -14,8 +14,11 @@ import { parseReplay } from "./args.ts";
  */
 export async function runDoctorCommand(
   instance: Instance,
-  /** `replay`: the raw `--replay` value, or null when absent. */
-  o: { json: boolean; replay: string | null },
+  /**
+   * `replay`: the raw `--replay` value, or null when absent. `unique`: print the distinct rules
+   * the denials need instead of the per-command report; `--json` carries them either way.
+   */
+  o: { json: boolean; unique?: boolean; replay: string | null },
   out: (s: string) => void,
 ): Promise<number> {
   const replaySessions = parseReplay(o.replay);
@@ -40,6 +43,11 @@ export async function runDoctorCommand(
     stateDir: instance.dir,
     replaySessions,
   });
-  out(o.json ? JSON.stringify(report, null, 2) : renderReport(report, instance.name).trimEnd());
+  const render = o.unique ? renderUnique : renderReport;
+  out(
+    o.json
+      ? JSON.stringify({ ...report, unique: uniqueRules(report) }, null, 2)
+      : render(report, instance.name).trimEnd(),
+  );
   return exitCodeFor(report);
 }

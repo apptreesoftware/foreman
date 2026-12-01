@@ -565,6 +565,17 @@ script under `tools/`. A command the session never ran is `untested`, never `all
 that would run a program by absolute path, or a login shell (`bash -l`), is rejected too: the
 doctor's stubs are found through `PATH`, and such a command would bypass them.
 
+`--unique` prints, instead of one entry per command, each allow line the denials need once,
+most-needed first, with how many denied commands it accounts for, then any deny rule that refused
+one (no allow line helps there). `--json` always carries the same list as `unique`.
+
+```
+foreman -p mc doctor --unique
+add to .foreman/settings.json allow:
+  "Bash(acme list:*)"       3 commands
+  "Bash(yarn compile:*)"    1 command
+```
+
 Exit code 0 when nothing is denied, untested or rejected; 1 otherwise; 2 when the session
 itself could not run. `--json` prints the structured report. The probe loads the served
 repository's `.claude/settings.json` like a builder does, and no MCP servers.

@@ -80,6 +80,9 @@ describe("parseCli", () => {
       args: { json: true, replay: "0" },
     });
   });
+  it("doctor takes --unique", () => {
+    expect(parseCli(["doctor", "--unique", "--json"]).args).toEqual({ unique: true, json: true });
+  });
   it("no command or an unknown one is help", () => {
     expect(parseCli([]).cmd).toBe("help");
     expect(() => parseCli(["frobnicate"])).toThrow(/unknown command "frobnicate"/);

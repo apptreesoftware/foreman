@@ -43,7 +43,8 @@ export const USAGE = `foreman — one daemon per repository, driven by claude -p
   foreman [-p <name>] status [--watch] [--json] | next
   foreman [-p <name>] model [<name>|default] | cap [<n>|default]
   foreman [-p <name>] effort [<level>|default] [--issue <n>]   one task's effort; default high
-  foreman [-p <name>] doctor [--json] [--replay <n>]   which declared commands the permissions would deny;
+  foreman [-p <name>] doctor [--json] [--unique] [--replay <n>]   which declared commands the permissions
+                                       would deny; --unique lists each needed allow line once;
                                        --replay <n> overrides doctor.replaySessions, 0 turns replay off
   foreman [-p <name>] logs [-f] | page
   foreman [-p <name>] launchd install | uninstall | status
@@ -69,6 +70,7 @@ const OPTIONS = {
   f: { type: "boolean" },
   issue: { type: "string" },
   replay: { type: "string" },
+  unique: { type: "boolean" },
 } as const;
 
 export function parseCli(argv: string[]): Cli {
