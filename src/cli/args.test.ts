@@ -73,6 +73,13 @@ describe("parseCli", () => {
         `--phase must be a positive whole number, got "${bad}"`,
       );
   });
+  it("doctor takes --json and --replay <n>", () => {
+    expect(parseCli(["-p", "mc", "doctor", "--json", "--replay", "0"])).toMatchObject({
+      instance: "mc",
+      cmd: "doctor",
+      args: { json: true, replay: "0" },
+    });
+  });
   it("no command or an unknown one is help", () => {
     expect(parseCli([]).cmd).toBe("help");
     expect(() => parseCli(["frobnicate"])).toThrow(/unknown command "frobnicate"/);

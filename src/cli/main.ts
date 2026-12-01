@@ -13,6 +13,7 @@ import { readState } from "../state-file.ts";
 import { parseCli, parsePhase, USAGE } from "./args.ts";
 import { runCtl } from "./ctl.ts";
 import { runDaemon } from "./daemon.ts";
+import { runDoctorCommand } from "./doctor.ts";
 import { runHookCommand } from "./hooks.ts";
 import { addInstance, formatList, parseWebPort } from "./instances.ts";
 import { launchdInstall, launchdLabel, launchdUninstall } from "./launchd.ts";
@@ -146,6 +147,8 @@ async function main(): Promise<number> {
         issue: typeof cli.args.issue === "string" ? Number(cli.args.issue) : null,
       });
       return 0;
+    case "doctor":
+      return runDoctorCommand(instance, { json: b("json"), replay: s("replay") !== "0" }, out);
     case "logs": {
       const file = join(instance.dir, "logs", "foreman.log");
       if (!existsSync(file)) {

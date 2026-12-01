@@ -2,6 +2,7 @@ import { existsSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { loadConfig } from "../config.ts";
 import { ctlCap, ctlEffort, ctlGo, ctlModel, ctlStop } from "../ctl.ts";
+import { doctorStateLine } from "../doctor.ts";
 import { realExec } from "../exec.ts";
 import { GitHub } from "../github.ts";
 import type { Instance } from "../instance.ts";
@@ -104,6 +105,8 @@ export async function runCtl(
       instance.name,
     );
     process.stdout.write(formatNext(describeNext(await buildSnapshot(ctx), repo)));
+    const doctor = doctorStateLine(readState(STATE_DIR)?.doctor ?? null, instance.name);
+    if (doctor) process.stdout.write(`${doctor}\n`);
   }
 
   /** POSTs to the running daemon's page, which owns state.json while it lives. */

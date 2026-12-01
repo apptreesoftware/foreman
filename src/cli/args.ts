@@ -16,6 +16,7 @@ export const COMMANDS = [
   "model",
   "effort",
   "cap",
+  "doctor",
   "logs",
   "page",
   "launchd",
@@ -42,6 +43,7 @@ export const USAGE = `foreman — one daemon per repository, driven by claude -p
   foreman [-p <name>] status [--watch] [--json] | next
   foreman [-p <name>] model [<name>|default] | cap [<n>|default]
   foreman [-p <name>] effort [<level>|default] [--issue <n>]   one task's effort; default high
+  foreman [-p <name>] doctor [--json] [--replay <n>]   which declared commands the permissions would deny
   foreman [-p <name>] logs [-f] | page
   foreman [-p <name>] launchd install | uninstall | status
   foreman [-p <name>] hooks run <preflight|session-env|before-session|after-session>
@@ -65,6 +67,7 @@ const OPTIONS = {
   json: { type: "boolean" },
   f: { type: "boolean" },
   issue: { type: "string" },
+  replay: { type: "string" },
 } as const;
 
 export function parseCli(argv: string[]): Cli {

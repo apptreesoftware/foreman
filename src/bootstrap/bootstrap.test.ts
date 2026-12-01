@@ -169,6 +169,14 @@ describe("scaffold", () => {
     expect(existsSync(join(dir, ".foreman", "hooks"))).toBe(true);
     expect(scaffoldRepoDir(dir).written).toEqual([]);
   });
+  it("the scaffolded config.json carries an empty doctor block", () => {
+    const dir = mkdtempSync(join(tmpdir(), "repo-"));
+    scaffoldRepoDir(dir);
+    expect(JSON.parse(readFileSync(join(dir, ".foreman", "config.json"), "utf8")).doctor).toEqual({
+      commands: [],
+      replaySessions: 20,
+    });
+  });
 });
 
 describe("epic new", () => {

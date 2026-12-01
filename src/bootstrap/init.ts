@@ -56,5 +56,9 @@ export async function runInit(instance: Instance, out: (s: string) => void): Pro
       : ".foreman/: present",
   );
   if (ensureWorktreesIgnored(repoDir)) out(".gitignore: added .worktrees/");
+  if (scaffold.written.includes(".foreman/config.json"))
+    out(
+      `declare the commands your roles run under doctor.commands in .foreman/config.json, then: foreman -p ${instance.name} doctor`,
+    );
   return 0;
 }
