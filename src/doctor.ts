@@ -1,3 +1,5 @@
+import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import type { RepoConfig } from "./repo-config.ts";
 import type { SessionLogEntry } from "./sessions.ts";
 
@@ -162,4 +164,45 @@ export function replayCandidates(
       out.push({ command, source: `replay ${s.sessionId.slice(0, 8)} #${s.issue}` });
   }
   return out;
+}
+
+/** Claude Code's Bash tool needs a real shell; a stubbed `sh` would break every call. */
+export const NEVER_STUBBED = new Set(["sh", "bash", "zsh"]);
+
+/**
+ * The first word of every simple command in every candidate — after `&&`, `||`, `;` and `|`
+ * too — so a compound `setup` line runs nothing real either. Words that are not plain program
+ * names (`{`, `[`, a path) are skipped: they are shell syntax or already rejected.
+ */
+export function stubNames(candidates: Candidate[]): string[] {
+  const names = new Set<string>();
+  for (const c of candidates)
+    for (const segment of c.command.split(/&&|\|\||;|\|/)) {
+      const word = segment.trim().split(/\s+/)[0] ?? "";
+      if (word && !NEVER_STUBBED.has(word) && /^[A-Za-z0-9._-]+$/.test(word)) names.add(word);
+    }
+  return [...names].sort();
+}
+
+/** One no-op executable per name: prints what it was asked to run and exits 0. */
+export function writeStubs(dir: string, names: string[]): void {
+  mkdirSync(dir, { recursive: true });
+  for (const name of names) {
+    const p = join(dir, name);
+    writeFileSync(p, '#!/bin/sh\necho "doctor-stub: $0 $*"\nexit 0\n');
+    chmodSync(p, 0o755);
+  }
+}
+
+/** The session's user prompt: the candidates, numbered, and the rule not to improvise. */
+export function doctorPrompt(candidates: Candidate[]): string {
+  const list = candidates.map((c, i) => `${i + 1}. ${c.command}`).join("\n");
+  return [
+    "You are a permissions probe. Run each command below exactly as written, one Bash call per command, in order.",
+    "Do not reword, re-quote, combine, split, retry or skip any of them, and do not run any other command.",
+    'A denied command is an expected result: note it and move on to the next one. After the last command, reply with the single word "done".',
+    "",
+    list,
+    "",
+  ].join("\n");
 }

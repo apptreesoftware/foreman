@@ -1,12 +1,19 @@
+import { mkdtempSync, readFileSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   collectCandidates,
   deniedCommandsFromTranscript,
+  doctorPrompt,
   EXPANSION_ADVICE,
   rejectReason,
   replayCandidates,
   scanBashCalls,
+  stubNames,
+  writeStubs,
 } from "./doctor.ts";
+import { realExec } from "./exec.ts";
 import { defaultRepoConfig } from "./repo-config.ts";
 
 const repo = (over: Partial<ReturnType<typeof defaultRepoConfig>> = {}) => ({
@@ -159,5 +166,46 @@ describe("replayCandidates", () => {
       session({ issue: 2, sessionId: "b", t: "2026-11-30T01:00:00.000Z" }),
     ];
     expect(replayCandidates(sessions, 1, read)).toEqual([{ command: "x", source: "replay b #2" }]);
+  });
+});
+
+describe("stubNames", () => {
+  it("one name per distinct command word, at every command position, shells excluded", () => {
+    const names = stubNames([
+      { command: "acme list data --app x", source: "declared" },
+      { command: "acme validate config/", source: "declared" },
+      {
+        command: "yarn install --frozen-lockfile && { [ -f ../.env ] && cp ../.env .env; true; }",
+        source: "setup",
+      },
+      { command: "sh tools/validate.sh", source: "declared" },
+      { command: "bash -c true | tee out", source: "declared" },
+    ]);
+    expect(names).toEqual(["acme", "cp", "tee", "true", "yarn"]);
+  });
+});
+
+describe("writeStubs", () => {
+  it("writes an executable per name that prints and exits 0", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "tt-stubs-"));
+    writeStubs(dir, ["acme", "yarn"]);
+    expect(statSync(join(dir, "acme")).mode & 0o111).not.toBe(0);
+    expect(readFileSync(join(dir, "yarn"), "utf8")).toMatch(/^#!\/bin\/sh\n/);
+    const r = await realExec(join(dir, "acme"), ["publish", "--app", "x"]);
+    expect(r.code).toBe(0);
+    expect(r.stdout).toContain("doctor-stub:");
+    expect(r.stdout).toContain("publish --app x");
+  });
+});
+
+describe("doctorPrompt", () => {
+  it("numbers the commands and forbids rewording", () => {
+    const p = doctorPrompt([
+      { command: "acme lint", source: "declared" },
+      { command: "yarn test", source: "checks" },
+    ]);
+    expect(p).toContain("1. acme lint\n2. yarn test");
+    expect(p).toMatch(/exactly as written/);
+    expect(p).toMatch(/one Bash call per command/);
   });
 });
