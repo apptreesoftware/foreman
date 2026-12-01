@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { RepoConfig } from "./repo-config.ts";
@@ -267,4 +268,132 @@ export function matchingRule(command: string, rules: string[]): string | null {
     } else if (c === pat) return rule;
   }
   return null;
+}
+
+export interface DoctorReport {
+  /** The probe session's id; null when no session ran (nothing to test, or it failed to start). */
+  sessionId: string | null;
+  durationMinutes: number;
+  costUsd: number;
+  results: CandidateResult[];
+  rejected: Rejected[];
+  unexpected: string[];
+  /** Why the session could not run. Set, the verdicts are meaningless and are left empty. */
+  error: string | null;
+  /** The composed allow and deny lists the session ran under, for the "deny wins" note. */
+  allow: string[];
+  deny: string[];
+}
+
+/** What `state.json` keeps of the last daemon-run doctor. */
+export interface DoctorState {
+  hash: string;
+  /** Null while the run the hash belongs to is still in flight. */
+  ranAt: string | null;
+  denied: number;
+  allowed: number;
+  untested: number;
+  rejected: number;
+  sessionId: string | null;
+  error: string | null;
+}
+
+export function summarize(
+  r: DoctorReport,
+): Pick<DoctorState, "denied" | "allowed" | "untested" | "rejected"> {
+  const n = (v: Verdict) => r.results.filter((x) => x.verdict === v).length;
+  return {
+    denied: n("denied"),
+    allowed: n("allowed"),
+    untested: n("untested"),
+    rejected: r.rejected.length,
+  };
+}
+
+const hint = (instance: string) => `(run: foreman -p ${instance} doctor)`;
+
+/** Why a denied candidate was denied, and what to do: the one line under it in the report. */
+function adviceFor(command: string, allow: string[], deny: string[]): string {
+  const denyRule = matchingRule(command, deny);
+  if (denyRule) return `denied by rule ${denyRule}; a deny rule wins, an allow line cannot help`;
+  const allowRule = matchingRule(command, allow);
+  if (allowRule)
+    return `already allowed by rule ${allowRule} yet denied; check user settings and hooks`;
+  return `add to .foreman/settings.json allow:  "${suggestAllow(command)}"`;
+}
+
+export function renderReport(r: DoctorReport, instance: string): string {
+  if (r.error !== null) return `doctor could not run: ${r.error}  ${hint(instance)}\n`;
+  const s = summarize(r);
+  const session = r.sessionId
+    ? `  (session ${r.sessionId.slice(0, 8)}, ${r.durationMinutes} min)`
+    : "";
+  const lines = [
+    `doctor: ${s.denied} denied, ${s.allowed} allowed, ${s.untested} untested, ${s.rejected} rejected${session}`,
+  ];
+  const section = (title: string, rows: string[]) => {
+    if (rows.length === 0) return;
+    lines.push("", title, ...rows);
+  };
+  section(
+    "denied",
+    r.results
+      .filter((x) => x.verdict === "denied")
+      .flatMap((x) => [
+        `  ${x.command}    ${x.source}`,
+        `    ${adviceFor(x.command, r.allow, r.deny)}`,
+      ]),
+  );
+  section(
+    "untested",
+    r.results
+      .filter((x) => x.verdict === "untested")
+      .map((x) => `  ${x.command}    ${x.source}   (session never ran it)`),
+  );
+  section(
+    "rejected",
+    r.rejected.flatMap((x) => [`  ${x.command}    ${x.source}`, `    ${x.reason}`]),
+  );
+  section(
+    "unexpected",
+    r.unexpected.map((c) => `  ${c}`),
+  );
+  return `${lines.join("\n")}\n`;
+}
+
+/** 0 nothing to fix; 1 a denial, an untested or a rejected candidate; 2 the session itself failed. */
+export function exitCodeFor(r: DoctorReport): 0 | 1 | 2 {
+  if (r.error !== null) return 2;
+  const s = summarize(r);
+  return s.denied + s.untested + s.rejected > 0 ? 1 : 0;
+}
+
+/**
+ * What a doctor run depends on: the clone's `.foreman/settings.json` text (null when absent) and
+ * the config keys that feed the candidate list. Same inputs, same hash, no new run.
+ */
+export function doctorHash(settingsText: string | null, repo: RepoConfig): string {
+  return createHash("sha256")
+    .update(
+      JSON.stringify({
+        settings: settingsText,
+        doctor: repo.doctor,
+        setup: repo.setup,
+        checks: repo.checks,
+      }),
+    )
+    .digest("hex");
+}
+
+/** The one line `status` and `next` print; null when there is nothing to say. */
+export function doctorStateLine(d: DoctorState | null, instance: string): string | null {
+  if (!d) return null;
+  if (d.error !== null) return `doctor could not run: ${d.error}  ${hint(instance)}`;
+  if (d.ranAt === null) return null;
+  const parts = [
+    d.denied > 0 ? `${d.denied} denied` : null,
+    d.untested > 0 ? `${d.untested} untested` : null,
+    d.rejected > 0 ? `${d.rejected} rejected` : null,
+  ].filter((p): p is string => p !== null);
+  return parts.length ? `doctor: ${parts.join(", ")}  ${hint(instance)}` : null;
 }

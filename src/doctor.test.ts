@@ -5,15 +5,21 @@ import { describe, expect, it } from "vitest";
 import {
   classify,
   collectCandidates,
+  type DoctorReport,
   deniedCommandsFromTranscript,
+  doctorHash,
   doctorPrompt,
+  doctorStateLine,
   EXPANSION_ADVICE,
+  exitCodeFor,
   matchingRule,
   rejectReason,
+  renderReport,
   replayCandidates,
   scanBashCalls,
   stubNames,
   suggestAllow,
+  summarize,
   writeStubs,
 } from "./doctor.ts";
 import { realExec } from "./exec.ts";
@@ -276,5 +282,153 @@ describe("matchingRule", () => {
     expect(matchingRule("pwd", rules)).toBe("Bash(pwd)");
     expect(matchingRule("pwd -P", rules)).toBeNull();
     expect(matchingRule("cat ~/.ssh/id", rules)).toBeNull();
+  });
+});
+
+const report = (over: Partial<DoctorReport> = {}): DoctorReport => ({
+  sessionId: "7f1c0000-0000-0000-0000-000000000000",
+  durationMinutes: 0.4,
+  costUsd: 0,
+  results: [],
+  rejected: [],
+  unexpected: [],
+  error: null,
+  allow: ["Bash(git *)"],
+  deny: ["Bash(acme use *)"],
+  ...over,
+});
+
+describe("renderReport", () => {
+  it("counts, then denied with a suggestion, untested, rejected, unexpected", () => {
+    const text = renderReport(
+      report({
+        results: [
+          { command: "acme list data --app x", source: "declared", verdict: "denied" },
+          { command: "git status", source: "declared", verdict: "allowed" },
+          { command: "sh tools/validate.sh", source: "declared", verdict: "untested" },
+          { command: "acme use prod", source: "replay 9c2a0000 #611", verdict: "denied" },
+        ],
+        rejected: [{ command: "echo $APP", source: "declared", reason: EXPANSION_ADVICE }],
+        unexpected: ["cd tools && sh validate.sh"],
+      }),
+      "mc",
+    );
+    expect(text).toContain(
+      "doctor: 2 denied, 1 allowed, 1 untested, 1 rejected  (session 7f1c0000, 0.4 min)",
+    );
+    expect(text).toContain("  acme list data --app x");
+    expect(text).toContain('add to .foreman/settings.json allow:  "Bash(acme list *)"');
+    expect(text).toContain("acme use prod");
+    expect(text).toContain(
+      "denied by rule Bash(acme use *); a deny rule wins, an allow line cannot help",
+    );
+    expect(text).toContain("untested\n  sh tools/validate.sh");
+    expect(text).toContain("(session never ran it)");
+    expect(text).toContain("rejected\n  echo $APP");
+    expect(text).toContain(EXPANSION_ADVICE);
+    expect(text).toContain("unexpected\n  cd tools && sh validate.sh");
+  });
+  it("a clean run says so; a failed run names the reason and the command to retry", () => {
+    expect(
+      renderReport(
+        report({ results: [{ command: "ls", source: "checks", verdict: "allowed" }] }),
+        "mc",
+      ),
+    ).toBe("doctor: 0 denied, 1 allowed, 0 untested, 0 rejected  (session 7f1c0000, 0.4 min)\n");
+    expect(renderReport(report({ sessionId: null, error: "claude exited 1: boom" }), "mc")).toBe(
+      "doctor could not run: claude exited 1: boom  (run: foreman -p mc doctor)\n",
+    );
+  });
+  it("says that a command already covered by an allow rule was still denied", () => {
+    const text = renderReport(
+      report({
+        allow: ["Bash(acme list *)"],
+        deny: [],
+        results: [{ command: "acme list data", source: "declared", verdict: "denied" }],
+      }),
+      "mc",
+    );
+    expect(text).toContain(
+      "already allowed by rule Bash(acme list *) yet denied; check user settings and hooks",
+    );
+  });
+});
+
+describe("exitCodeFor", () => {
+  it("0 clean, 1 anything to fix, 2 could not run", () => {
+    expect(exitCodeFor(report())).toBe(0);
+    expect(
+      exitCodeFor(report({ results: [{ command: "x", source: "s", verdict: "allowed" }] })),
+    ).toBe(0);
+    expect(
+      exitCodeFor(report({ results: [{ command: "x", source: "s", verdict: "denied" }] })),
+    ).toBe(1);
+    expect(
+      exitCodeFor(report({ results: [{ command: "x", source: "s", verdict: "untested" }] })),
+    ).toBe(1);
+    expect(exitCodeFor(report({ rejected: [{ command: "$x", source: "s", reason: "r" }] }))).toBe(
+      1,
+    );
+    expect(exitCodeFor(report({ error: "timed out" }))).toBe(2);
+  });
+});
+
+describe("doctorHash", () => {
+  it("changes with the settings text, the doctor block, setup or checks; stable otherwise", () => {
+    const base = doctorHash('{"allow":[]}', defaultRepoConfig());
+    expect(doctorHash('{"allow":[]}', defaultRepoConfig())).toBe(base);
+    expect(doctorHash('{"allow":["Bash(x *)"]}', defaultRepoConfig())).not.toBe(base);
+    expect(doctorHash(null, defaultRepoConfig())).not.toBe(base);
+    expect(doctorHash('{"allow":[]}', repo({ setup: null }))).not.toBe(base);
+    expect(doctorHash('{"allow":[]}', repo({ checks: ["true"] }))).not.toBe(base);
+    expect(
+      doctorHash('{"allow":[]}', repo({ doctor: { commands: ["x"], replaySessions: 20 } })),
+    ).not.toBe(base);
+    expect(doctorHash('{"allow":[]}', repo({ models: ["haiku"] }))).toBe(base);
+    expect(base).toMatch(/^[0-9a-f]{64}$/);
+  });
+});
+
+describe("doctorStateLine", () => {
+  const st = {
+    hash: "h",
+    ranAt: "2026-12-01T00:00:00.000Z",
+    denied: 0,
+    allowed: 3,
+    untested: 0,
+    rejected: 0,
+    sessionId: "s",
+    error: null,
+  };
+  it("quiet when clean or still running; one line otherwise", () => {
+    expect(doctorStateLine(null, "mc")).toBeNull();
+    expect(doctorStateLine(st, "mc")).toBeNull();
+    expect(doctorStateLine({ ...st, ranAt: null }, "mc")).toBeNull();
+    expect(doctorStateLine({ ...st, denied: 3, untested: 1 }, "mc")).toBe(
+      "doctor: 3 denied, 1 untested  (run: foreman -p mc doctor)",
+    );
+    expect(doctorStateLine({ ...st, rejected: 2 }, "mc")).toBe(
+      "doctor: 2 rejected  (run: foreman -p mc doctor)",
+    );
+    expect(doctorStateLine({ ...st, error: "timed out" }, "mc")).toBe(
+      "doctor could not run: timed out  (run: foreman -p mc doctor)",
+    );
+  });
+});
+
+describe("summarize", () => {
+  it("counts verdicts and rejections", () => {
+    expect(
+      summarize(
+        report({
+          results: [
+            { command: "a", source: "s", verdict: "denied" },
+            { command: "b", source: "s", verdict: "allowed" },
+            { command: "c", source: "s", verdict: "untested" },
+          ],
+          rejected: [{ command: "$d", source: "s", reason: "r" }],
+        }),
+      ),
+    ).toEqual({ denied: 1, allowed: 1, untested: 1, rejected: 1 });
   });
 });
