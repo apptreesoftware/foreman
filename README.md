@@ -442,7 +442,8 @@ Every key is optional; the file may be `{}`. These are the defaults:
   "plans": { "dir": "docs/superpowers/plans", "specGlob": "docs/**/*.md" },
   "validator": { "skipLabels": [] },
   "limits": { "fixRounds": 2, "ciReruns": 1, "blockedPerPhase": 2, "staleHours": 2, "attempts": 3 },
-  "models": ["opus", "sonnet", "haiku", "fable"]
+  "models": ["opus", "sonnet", "haiku", "fable"],
+  "doctor": { "commands": [], "replaySessions": 20 }
 }
 ```
 
@@ -460,6 +461,8 @@ Every key is optional; the file may be `{}`. These are the defaults:
 | `limits.attempts` | 3 | Dispatch attempts for one session before the issue is `blocked`. |
 | `models` | opus, sonnet, haiku, fable | The page's model buttons, the `model:<name>` labels `init` creates, and the names `foreman model` accepts. |
 | `targetBranch` | absent: the GitHub default branch | The branch the foreman builds into. Worktrees start from it, PRs target it, and PRs aimed anywhere else are ignored. See [Building on a branch other than the default](#building-on-a-branch-other-than-the-default). |
+| `doctor.commands` | `[]` | Commands the roles are expected to run, tested by `foreman doctor` against the composed permissions. `setup` and `checks` are always tested. |
+| `doctor.replaySessions` | 20 | How many recent sessions' transcripts the doctor mines for commands that were denied; 0 disables it. |
 
 A strict schema: an unknown key is an error, not a warning. The daemon refuses to start on a bad
 file and names it on stderr (`foreman: /path/.foreman/config.json: <what is wrong>`, exit 2, so it
@@ -526,6 +529,49 @@ on its own branch. Those files are changed the way everything else is: by a huma
 the target branch is neither `main` nor `master`, it also appends the base file's seven
 `main`/`master` rules for the target branch: push, `HEAD:<target>`, checkout, switch and
 `branch -D`.
+
+### `foreman doctor`
+
+A role session runs in `--permission-mode dontAsk`: a Bash command the composed allow list does
+not cover is denied, and the builder ends the task `blocked` for permissions alone. `foreman -p
+<name> doctor` finds those gaps first.
+
+```
+foreman -p mc doctor
+doctor: 2 denied, 9 allowed, 0 untested, 1 rejected  (session 7f1c0000, 0.4 min)
+
+denied
+  acme list data --app widgets    declared
+    add to .foreman/settings.json allow:  "Bash(acme list:*)"
+  yarn compile    checks
+    add to .foreman/settings.json allow:  "Bash(yarn compile:*)"
+
+rejected
+  acme list data --app $APP    declared
+    shell expansion is refused in dontAsk mode; move it under tools/ and declare `sh tools/<script>`
+```
+
+What it tests: every entry of `doctor.commands` in `config.json`, plus `setup` and `checks`,
+plus every command a past session was denied (read from the last `doctor.replaySessions`
+sessions' Claude Code transcripts; `--replay 0` skips that). It runs one short `claude -p`
+session with exactly the settings a builder gets, in an empty directory, with a stub executable
+first on `PATH` for every command word, so the verdicts are real and nothing publishes,
+installs or pushes. A command that contains `$VAR`, `$(…)` or backticks is rejected before the
+session runs: `dontAsk` refuses shell expansion whatever the allow list says, so the fix is a
+script under `tools/`. A command the session never ran is `untested`, never `allowed`. A command
+that would run a program by absolute path, or a login shell (`bash -l`), is rejected too: the
+doctor's stubs are found through `PATH`, and such a command would bypass them.
+
+Exit code 0 when nothing is denied, untested or rejected; 1 otherwise; 2 when the session
+itself could not run. `--json` prints the structured report. The probe loads the served
+repository's `.claude/settings.json` like a builder does, and no MCP servers.
+
+The daemon runs the same probe in the background at start and whenever `.foreman/settings.json`,
+`doctor`, `setup` or `checks` change in the clone, and shows the result as one line in `status`
+and `next` and a banner on the page. It never gates a claim. The run is logged to `sessions.log`
+as role `doctor` and counts against the daily cap. The result survives a restart; a run cut short
+by a stop is retried. While a run is in flight and the inputs change again, the earlier result is
+discarded. A dry-run daemon never starts one.
 
 ### Hooks
 
@@ -820,6 +866,9 @@ All of these work from any terminal on the Mac. Inside a configured `repoDir` yo
   the page, which only accepts issues its Board tab lists. With no daemon, it edits the label on
   GitHub directly. A session already running keeps its effort; the issue's next session uses the
   new one. `gh issue edit 12 --add-label effort:max` works the same way.
+- **Check whether the permissions would block a role:** `foreman -p widgets doctor` runs a short
+  probe session against the composed settings and reports which declared and previously denied
+  commands are allowed, denied or rejected, with the allow line to add (§5).
 - **Owner gates, from the page:** the **Needs you** tab offers **Approve plan**, **Sign off** and
   **Start planning** on the epics waiting for them, and the **Board** tab's epic headers offer
   **Pause**/**Resume**. A phase review issue is shown on its epic's Sign off row. Each button
@@ -1034,6 +1083,10 @@ branch.
 - **A session's `gh` write was denied.** `gh api` is denied to role sessions by the base settings,
   as is a multi-line `--body`; the prompts tell every role to write the text to `.gh-body.md` and
   pass `--body-file`. If a role reports a denial in its notes, that is usually why.
+- **A builder ends `blocked` with "permission denied" in its notes.** Run `foreman -p <name>
+  doctor`: it lists every declared and previously denied command the current settings refuse,
+  with the allow line to add. If the command contains `$VAR` or `$(…)`, no allow line helps —
+  `dontAsk` refuses shell expansion; move it into a script under `tools/`.
 - **Two daemons fighting over a port.** `foreman list` shows each instance's port and whether its
   daemon is running; `foreman status` warns when the port is held by a different process. Pick a
   free port with `foreman add --web-port`, or stop the stale daemon.
