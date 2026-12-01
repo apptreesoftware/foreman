@@ -1,6 +1,10 @@
-import { createHash } from "node:crypto";
-import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
+import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
+import type { ForemanConfig } from "./config.ts";
+import { childEnv, parseResult, type Spawner, trustWorktree } from "./dispatch.ts";
+import { writeSessionFiles } from "./prompts.ts";
 import type { RepoConfig } from "./repo-config.ts";
 import type { SessionLogEntry } from "./sessions.ts";
 
@@ -469,4 +473,142 @@ export function doctorStateLine(d: DoctorState | null, instance: string): string
     d.rejected > 0 ? `${d.rejected} rejected` : null,
   ].filter((p): p is string => p !== null);
   return parts.length ? `doctor: ${parts.join(", ")}  ${hint(instance)}` : null;
+}
+
+export interface DoctorRun {
+  cfg: ForemanConfig;
+  repo: RepoConfig;
+  targetBranch: string;
+  stateDir: string;
+  /** Mine past sessions' transcripts for denials (`--replay 0` and tests turn it off). */
+  replay: boolean;
+}
+
+export interface DoctorDeps {
+  spawn: Spawner;
+  /** `sessions.log`, for replay. */
+  sessions: SessionLogEntry[];
+  /** The transcript of one past session, or null when it is gone. */
+  readTranscript: (issue: number, sessionId: string) => string | null;
+  env: NodeJS.ProcessEnv;
+  now: () => string;
+  /** The probe session's id; `randomUUID()` when absent. */
+  sessionId?: string;
+  /** Where the settings, stubs and cwd for this run live; removed afterwards. */
+  tmpDir: string;
+}
+
+export const DOCTOR_TIMEOUT_MS = 15 * 60_000;
+
+/** The builder's argv minus the outcome schema and the role prompt, pinned to the cheapest model. */
+export function doctorArgs(settingsPath: string, sessionId: string, maxTurns: number): string[] {
+  return [
+    "-p",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--max-turns",
+    String(maxTurns),
+    "--permission-mode",
+    "dontAsk",
+    "--permission-prompts",
+    "none",
+    "--setting-sources",
+    "user,project",
+    "--settings",
+    settingsPath,
+    "--session-id",
+    sessionId,
+    "--model",
+    "haiku",
+    "--effort",
+    "low",
+    "--tools",
+    "Bash",
+  ];
+}
+
+function emptyReport(): DoctorReport {
+  return {
+    sessionId: null,
+    durationMinutes: 0,
+    costUsd: 0,
+    results: [],
+    rejected: [],
+    unexpected: [],
+    error: null,
+    allow: [],
+    deny: [],
+  };
+}
+
+/**
+ * One probe session: the builder's composed settings from the clone's `.foreman/`, a stub for
+ * every command word first on `PATH`, the candidates as the prompt, the stream classified.
+ * Never throws: whatever goes wrong lands in `error`, so a caller can never read a crash as
+ * "all clear".
+ */
+export async function runDoctor(run: DoctorRun, deps: DoctorDeps): Promise<DoctorReport> {
+  const report = emptyReport();
+  const replay = run.replay
+    ? replayCandidates(deps.sessions, run.repo.doctor.replaySessions, deps.readTranscript)
+    : [];
+  const { candidates, rejected } = collectCandidates(run.repo, replay);
+  report.rejected = rejected;
+  if (candidates.length === 0) return report;
+  const dir = deps.tmpDir;
+  try {
+    mkdirSync(dir, { recursive: true });
+    let settingsPath: string;
+    try {
+      // The clone's `.foreman/`, as the daemon reads it at dispatch; `worktreeDenies` for the
+      // clone are harmless here. The role prompt it also writes is unused.
+      settingsPath = writeSessionFiles(
+        dir,
+        run.cfg.repoDir,
+        "builder",
+        run.repo,
+        run.targetBranch,
+      ).settingsPath;
+    } catch (err) {
+      report.error = err instanceof Error ? err.message : String(err);
+      return report;
+    }
+    const composed = JSON.parse(readFileSync(settingsPath, "utf8")) as {
+      permissions: { allow: string[]; deny: string[] };
+    };
+    report.allow = composed.permissions.allow;
+    report.deny = composed.permissions.deny;
+    const bin = join(dir, "bin");
+    writeStubs(bin, stubNames(candidates));
+    const cwd = join(dir, "cwd");
+    mkdirSync(cwd, { recursive: true });
+    trustWorktree(cwd, join(deps.env.HOME ?? homedir(), ".claude.json"));
+    const sessionId = deps.sessionId ?? randomUUID();
+    const maxTurns = candidates.length * 2 + 4;
+    const r = await deps.spawn("claude", doctorArgs(settingsPath, sessionId, maxTurns), {
+      cwd,
+      env: childEnv(deps.env, { PATH: `${bin}:${deps.env.PATH ?? ""}` }),
+      input: doctorPrompt(candidates),
+      timeoutMs: DOCTOR_TIMEOUT_MS,
+    });
+    const lines = r.stdout.split("\n");
+    const parsed = parseResult(r.stdout, r.timedOut);
+    report.sessionId = parsed.sessionId || sessionId;
+    report.costUsd = parsed.costUsd;
+    report.durationMinutes = Math.round(parsed.durationMs / 6_000) / 10;
+    if (r.timedOut) report.error = "timed out";
+    else if (r.code !== 0) report.error = `claude exited ${r.code}: ${r.stderr.trim().slice(-500)}`;
+    else if (parsed.subtype === "no_result") report.error = "no result line from claude";
+    if (report.error !== null) return report;
+    const c = classify(candidates, lines);
+    report.results = c.results;
+    report.unexpected = c.unexpected;
+    return report;
+  } catch (err) {
+    report.error = err instanceof Error ? err.message : String(err);
+    return report;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }

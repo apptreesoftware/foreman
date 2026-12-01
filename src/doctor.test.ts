@@ -1,14 +1,18 @@
-import { mkdtempSync, readFileSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { parseConfig } from "./config.ts";
+import type { SpawnOptions } from "./dispatch.ts";
 import {
   classify,
   collectCandidates,
   commandParts,
   commandWords,
+  type DoctorDeps,
   type DoctorReport,
   deniedCommandsFromTranscript,
+  doctorArgs,
   doctorHash,
   doctorPrompt,
   doctorStateLine,
@@ -19,6 +23,7 @@ import {
   rejectReason,
   renderReport,
   replayCandidates,
+  runDoctor,
   scanBashCalls,
   stubNames,
   suggestAllow,
@@ -526,5 +531,181 @@ describe("summarize", () => {
         }),
       ),
     ).toEqual({ denied: 1, allowed: 1, untested: 1, rejected: 1 });
+  });
+});
+
+describe("runDoctor", () => {
+  function setup(settings = '{"allow":["Bash(acme list *)"],"deny":["Bash(acme use *)"]}') {
+    const root = mkdtempSync(join(tmpdir(), "tt-doctor-"));
+    const repoDir = join(root, "clone");
+    mkdirSync(join(repoDir, ".foreman"), { recursive: true });
+    writeFileSync(join(repoDir, ".foreman", "settings.json"), settings);
+    const stateDir = join(root, "state");
+    const cfg = parseConfig(
+      JSON.stringify({ repo: "acme/widgets", host: "mac-a", repoDir, project: 1 }),
+    );
+    const calls: Array<{ cmd: string; args: string[]; opts: SpawnOptions }> = [];
+    const deps = (stdoutLines: string[], code = 0, timedOut = false): DoctorDeps => ({
+      spawn: async (cmd, args, opts) => {
+        calls.push({ cmd, args, opts });
+        return { code, stdout: stdoutLines.join("\n"), stderr: "", timedOut, interrupted: false };
+      },
+      sessions: [],
+      readTranscript: () => null,
+      env: { PATH: "/usr/bin", HOME: root, ANTHROPIC_API_KEY: "leak" },
+      now: () => "2026-12-01T00:00:00.000Z",
+      sessionId: "7f1c0000-0000-0000-0000-000000000000",
+      tmpDir: join(stateDir, "doctor", "run1"),
+    });
+    return { cfg, stateDir, calls, deps };
+  }
+  const resultLine = (denials: unknown[] = []) =>
+    JSON.stringify({
+      type: "result",
+      subtype: "success",
+      is_error: false,
+      num_turns: 3,
+      total_cost_usd: 0.01,
+      duration_ms: 24_000,
+      session_id: "7f1c0000-0000-0000-0000-000000000000",
+      result: "done",
+      permission_denials: denials,
+    });
+  const repoWith = (commands: string[]) =>
+    repo({ setup: null, checks: ["yarn test"], doctor: { commands, replaySessions: 20 } });
+
+  it("composes the builder settings from the clone, stubs PATH, probes, classifies, cleans up", async () => {
+    const { cfg, stateDir, calls, deps } = setup();
+    const d = deps([
+      toolUse("t1", "acme list data"),
+      toolResult("t1", "doctor-stub: acme list data"),
+      toolUse("t2", "yarn test"),
+      toolResult("t2", DENIAL, true),
+      resultLine([{ tool_name: "Bash" }]),
+    ]);
+    const r = await runDoctor(
+      { cfg, repo: repoWith(["acme list data"]), targetBranch: "v2", stateDir, replay: true },
+      d,
+    );
+    expect(r.error).toBeNull();
+    expect(r.sessionId).toBe("7f1c0000-0000-0000-0000-000000000000");
+    expect(r.durationMinutes).toBe(0.4);
+    expect(r.results).toEqual([
+      { command: "acme list data", source: "declared", verdict: "allowed" },
+      { command: "yarn test", source: "checks", verdict: "denied" },
+    ]);
+    expect(r.allow).toContain("Bash(acme list *)");
+    expect(r.deny).toContain("Bash(acme use *)");
+    expect(r.deny).toContain("Bash(git push origin v2*)");
+
+    const call = calls[0];
+    expect(call?.cmd).toBe("claude");
+    expect(call?.args).toEqual(
+      doctorArgs(join(d.tmpDir, "settings.json"), d.sessionId as string, 8),
+    );
+    expect(call?.opts.cwd).toBe(join(d.tmpDir, "cwd"));
+    expect(call?.opts.env.PATH).toBe(`${join(d.tmpDir, "bin")}:/usr/bin`);
+    expect(call?.opts.env.ANTHROPIC_API_KEY).toBeUndefined();
+    expect(call?.opts.input).toContain("1. acme list data\n2. yarn test");
+    expect(existsSync(d.tmpDir)).toBe(false);
+  });
+  it("stubs exist while the session runs", async () => {
+    const { cfg, stateDir, deps } = setup();
+    const d = deps([resultLine()]);
+    let seen: string[] = [];
+    const spawn = d.spawn;
+    d.spawn = async (cmd, args, opts) => {
+      seen = ["acme", "yarn"].filter((n) => existsSync(join(d.tmpDir, "bin", n)));
+      return spawn(cmd, args, opts);
+    };
+    await runDoctor(
+      { cfg, repo: repoWith(["acme x"]), targetBranch: "main", stateDir, replay: false },
+      d,
+    );
+    expect(seen).toEqual(["acme", "yarn"]);
+  });
+  it("no candidates: no session, empty report", async () => {
+    const { cfg, stateDir, calls, deps } = setup();
+    const d = deps([]);
+    const r = await runDoctor(
+      {
+        cfg,
+        repo: repo({ setup: null, checks: [] }),
+        targetBranch: "main",
+        stateDir,
+        replay: false,
+      },
+      d,
+    );
+    expect(calls).toEqual([]);
+    expect(r).toMatchObject({ sessionId: null, results: [], error: null });
+  });
+  it("rejected candidates never reach the session and are reported", async () => {
+    const { cfg, stateDir, calls, deps } = setup();
+    const d = deps([resultLine()]);
+    const r = await runDoctor(
+      { cfg, repo: repoWith(["echo $APP"]), targetBranch: "main", stateDir, replay: false },
+      d,
+    );
+    expect(calls[0]?.opts.input).not.toContain("$APP");
+    expect(r.rejected).toEqual([
+      { command: "echo $APP", source: "declared", reason: EXPANSION_ADVICE },
+    ]);
+  });
+  it("replay feeds past denials in; replay:false leaves them out", async () => {
+    const { cfg, stateDir, deps } = setup();
+    const d = deps([resultLine()]);
+    d.sessions = [
+      {
+        t: "2026-11-30T00:00:00.000Z",
+        host: "mac-a",
+        role: "builder",
+        issue: 611,
+        sessionId: "9c2a0000-0000-0000-0000-000000000000",
+        attempt: 1,
+        costUsd: 0,
+        outcome: "blocked",
+        model: "x",
+        turns: 1,
+        durationMinutes: 1,
+        denials: 1,
+        subtype: "success",
+      },
+    ];
+    d.readTranscript = (issue, id) =>
+      issue === 611 && id.startsWith("9c2a")
+        ? [toolUse("t1", "acme trace 1"), toolResult("t1", DENIAL, true)].join("\n")
+        : null;
+    const on = await runDoctor(
+      { cfg, repo: repoWith([]), targetBranch: "main", stateDir, replay: true },
+      d,
+    );
+    expect(on.results.map((x) => x.source)).toContain("replay 9c2a0000 #611");
+    const off = await runDoctor(
+      { cfg, repo: repoWith([]), targetBranch: "main", stateDir, replay: false },
+      d,
+    );
+    expect(off.results.map((x) => x.source)).not.toContain("replay 9c2a0000 #611");
+  });
+  it("a session with no result line, a non-zero exit or a timeout is an error, never all clear", async () => {
+    const { cfg, stateDir, deps } = setup();
+    const run = (lines: string[], code: number, timedOut: boolean) =>
+      runDoctor(
+        { cfg, repo: repoWith(["acme x"]), targetBranch: "main", stateDir, replay: false },
+        deps(lines, code, timedOut),
+      );
+    expect((await run([], 1, false)).error).toMatch(/claude exited 1/);
+    expect((await run([toolUse("t1", "acme x"), toolResult("t1", "ok")], 0, true)).error).toBe(
+      "timed out",
+    );
+    expect((await run([], 0, false)).error).toMatch(/no result/);
+  });
+  it("a bad .foreman/settings.json is an error that names the file", async () => {
+    const { cfg, stateDir, deps } = setup('{"allow":"x"}');
+    const r = await runDoctor(
+      { cfg, repo: repoWith(["acme x"]), targetBranch: "main", stateDir, replay: false },
+      deps([resultLine()]),
+    );
+    expect(r.error).toMatch(/settings\.json/);
   });
 });
