@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseCli, parsePhase } from "./args.ts";
+import { parseCli, parsePhase, parseReplay } from "./args.ts";
 
 describe("parseCli", () => {
   it("reads -p before the subcommand", () => {
@@ -83,5 +83,17 @@ describe("parseCli", () => {
   it("no command or an unknown one is help", () => {
     expect(parseCli([]).cmd).toBe("help");
     expect(() => parseCli(["frobnicate"])).toThrow(/unknown command "frobnicate"/);
+  });
+});
+
+describe("parseReplay", () => {
+  it("absent is null (use doctor.replaySessions); a non-negative integer is itself", () => {
+    expect(parseReplay(null)).toBeNull();
+    expect(parseReplay("0")).toBe(0);
+    expect(parseReplay("5")).toBe(5);
+  });
+  it("refuses anything else by name", () => {
+    for (const bad of ["x", "-1", "1.5", "", " ", "3x"])
+      expect(() => parseReplay(bad)).toThrow("--replay takes a non-negative integer");
   });
 });

@@ -148,7 +148,7 @@ async function main(): Promise<number> {
       });
       return 0;
     case "doctor":
-      return runDoctorCommand(instance, { json: b("json"), replay: s("replay") !== "0" }, out);
+      return runDoctorCommand(instance, { json: b("json"), replay: s("replay") }, out);
     case "logs": {
       const file = join(instance.dir, "logs", "foreman.log");
       if (!existsSync(file)) {

@@ -2437,6 +2437,7 @@ describe("runOnce doctor", () => {
         rejected: [],
         unexpected: [],
         error: null,
+        interrupted: false,
         allow: [],
         deny: [],
       };
@@ -2487,6 +2488,7 @@ describe("runOnce doctor", () => {
         rejected: [],
         unexpected: [],
         error: null,
+        interrupted: false,
         allow: [],
         deny: [],
       };

@@ -29,6 +29,7 @@ import {
   stubNames,
   suggestAllow,
   summarize,
+  UNSTUBBED_CODE_ADVICE,
   writeStubs,
 } from "./doctor.ts";
 import { realExec } from "./exec.ts";
@@ -66,8 +67,50 @@ describe("rejectReason", () => {
   it("accepts a path in argument position and a shell without -l", () => {
     expect(rejectReason("sh tools/validate.sh")).toBeNull();
     expect(rejectReason("grep /etc/hosts x")).toBeNull();
-    expect(rejectReason('bash -c "acme x"')).toBeNull();
     expect(rejectReason("bash --noprofile tools/x.sh")).toBeNull();
+  });
+  it("rejects claude at any command position: it is never stubbed", () => {
+    for (const c of ["claude -p hi", "acme x && claude --version", "env FOO=1 claude"])
+      expect(rejectReason(c)).toBe(UNSTUBBED_CODE_ADVICE);
+  });
+  it("rejects a shell or node given inline code, a print flag or a script outside the probe", () => {
+    for (const c of [
+      'bash -c "acme x"',
+      "sh -c true",
+      "bash -xc true",
+      "zsh -e x",
+      "node -e 1",
+      "node -p 1",
+      "node --eval 1",
+      "node --print 1",
+      "node -pe 1",
+      "node /abs/x.js",
+      "sh ~/x.sh",
+      "bash ../x.sh",
+      "node -e 'fetch(\"https://x\")'; ps aux | grep y",
+    ])
+      expect(rejectReason(c)).toBe(UNSTUBBED_CODE_ADVICE);
+  });
+  it("rejects cd or pushd into a directory outside the probe", () => {
+    for (const c of [
+      "cd /abs/wt && sh tools/x.sh",
+      "cd ~ && ls",
+      "pushd ../x && ls",
+      "cd ..",
+      "cd && ls",
+    ])
+      expect(rejectReason(c)).toBe(UNSTUBBED_CODE_ADVICE);
+  });
+  it("accepts a shell or node running a relative script, and cd into a relative directory", () => {
+    for (const c of [
+      "sh tools/validate.sh",
+      "bash tools/x.sh",
+      "node tools/x.js",
+      "cd config && grep x y",
+      "pushd config && ls",
+      "node tools/x.js --check",
+    ])
+      expect(rejectReason(c)).toBeNull();
   });
 });
 
@@ -297,7 +340,7 @@ describe("stubNames", () => {
       { command: "acme validate config/", source: "declared" },
       {
         command: "yarn install --frozen-lockfile && { [ -f ../.env ] && cp ../.env .env; true; }",
-        source: "setup",
+        source: "declared",
       },
       { command: "sh tools/validate.sh", source: "declared" },
       { command: "bash -c true | tee out", source: "declared" },
@@ -416,6 +459,7 @@ const report = (over: Partial<DoctorReport> = {}): DoctorReport => ({
   rejected: [],
   unexpected: [],
   error: null,
+  interrupted: false,
   allow: ["Bash(git *)"],
   deny: ["Bash(acme use *)"],
   ...over,
@@ -716,7 +760,13 @@ describe("runDoctor", () => {
       resultLine([{ tool_name: "Bash" }]),
     ]);
     const r = await runDoctor(
-      { cfg, repo: repoWith(["acme list data"]), targetBranch: "v2", stateDir, replay: true },
+      {
+        cfg,
+        repo: repoWith(["acme list data"]),
+        targetBranch: "v2",
+        stateDir,
+        replaySessions: null,
+      },
       d,
     );
     expect(r.error).toBeNull();
@@ -780,7 +830,7 @@ describe("runDoctor", () => {
       return spawn(cmd, args, opts);
     };
     await runDoctor(
-      { cfg, repo: repoWith(["acme x"]), targetBranch: "main", stateDir, replay: false },
+      { cfg, repo: repoWith(["acme x"]), targetBranch: "main", stateDir, replaySessions: 0 },
       d,
     );
     expect(seen).toBe('{"permissions":{"allow":["Bash(make *)"]}}');
@@ -795,7 +845,7 @@ describe("runDoctor", () => {
       return spawn(cmd, args, opts);
     };
     await runDoctor(
-      { cfg, repo: repoWith(["acme x"]), targetBranch: "main", stateDir, replay: false },
+      { cfg, repo: repoWith(["acme x"]), targetBranch: "main", stateDir, replaySessions: 0 },
       d,
     );
     expect(seen).toBe(false);
@@ -805,7 +855,7 @@ describe("runDoctor", () => {
     const d = deps([resultLine()]);
     const signal = new AbortController().signal;
     await runDoctor(
-      { cfg, repo: repoWith(["acme x"]), targetBranch: "main", stateDir, replay: false },
+      { cfg, repo: repoWith(["acme x"]), targetBranch: "main", stateDir, replaySessions: 0 },
       { ...d, signal },
     );
     expect(calls[0]?.opts.signal).toBe(signal);
@@ -822,7 +872,7 @@ describe("runDoctor", () => {
       return spawn(cmd, args, opts);
     };
     await runDoctor(
-      { cfg, repo: repoWith(["acme x"]), targetBranch: "main", stateDir, replay: false },
+      { cfg, repo: repoWith(["acme x"]), targetBranch: "main", stateDir, replaySessions: 0 },
       d,
     );
     expect(during).toEqual({ hasTrustDialogAccepted: true });
@@ -834,7 +884,7 @@ describe("runDoctor", () => {
     const { root, cfg, stateDir, deps } = setup();
     const d = deps([], 1, false, "boom");
     await runDoctor(
-      { cfg, repo: repoWith(["acme x"]), targetBranch: "main", stateDir, replay: false },
+      { cfg, repo: repoWith(["acme x"]), targetBranch: "main", stateDir, replaySessions: 0 },
       d,
     );
     const j = JSON.parse(readFileSync(join(root, ".claude.json"), "utf8"));
@@ -850,7 +900,7 @@ describe("runDoctor", () => {
       return spawn(cmd, args, opts);
     };
     await runDoctor(
-      { cfg, repo: repoWith(["acme x"]), targetBranch: "main", stateDir, replay: false },
+      { cfg, repo: repoWith(["acme x"]), targetBranch: "main", stateDir, replaySessions: 0 },
       d,
     );
     expect(seen).toEqual(["acme", "yarn"]);
@@ -864,7 +914,7 @@ describe("runDoctor", () => {
         repo: repo({ setup: null, checks: [] }),
         targetBranch: "main",
         stateDir,
-        replay: false,
+        replaySessions: 0,
       },
       d,
     );
@@ -875,7 +925,7 @@ describe("runDoctor", () => {
     const { cfg, stateDir, calls, deps } = setup();
     const d = deps([resultLine()]);
     const r = await runDoctor(
-      { cfg, repo: repoWith(["echo $APP"]), targetBranch: "main", stateDir, replay: false },
+      { cfg, repo: repoWith(["echo $APP"]), targetBranch: "main", stateDir, replaySessions: 0 },
       d,
     );
     expect(calls[0]?.opts.input).not.toContain("$APP");
@@ -883,7 +933,7 @@ describe("runDoctor", () => {
       { command: "echo $APP", source: "declared", reason: EXPANSION_ADVICE },
     ]);
   });
-  it("replay feeds past denials in; replay:false leaves them out", async () => {
+  it("replay feeds past denials in; replaySessions 0 leaves them out, n overrides config", async () => {
     const { cfg, stateDir, deps } = setup();
     const d = deps([resultLine()]);
     d.sessions = [
@@ -908,21 +958,49 @@ describe("runDoctor", () => {
         ? [toolUse("t1", "acme trace 1"), toolResult("t1", DENIAL, true)].join("\n")
         : null;
     const on = await runDoctor(
-      { cfg, repo: repoWith([]), targetBranch: "main", stateDir, replay: true },
+      { cfg, repo: repoWith([]), targetBranch: "main", stateDir, replaySessions: null },
       d,
     );
     expect(on.results.map((x) => x.source)).toContain("replay 9c2a0000 #611");
     const off = await runDoctor(
-      { cfg, repo: repoWith([]), targetBranch: "main", stateDir, replay: false },
+      { cfg, repo: repoWith([]), targetBranch: "main", stateDir, replaySessions: 0 },
       d,
     );
     expect(off.results.map((x) => x.source)).not.toContain("replay 9c2a0000 #611");
+    const zeroInConfig = repo({
+      setup: null,
+      checks: ["yarn test"],
+      doctor: { commands: [], replaySessions: 0 },
+    });
+    const one = await runDoctor(
+      { cfg, repo: zeroInConfig, targetBranch: "main", stateDir, replaySessions: 1 },
+      d,
+    );
+    expect(one.results.map((x) => x.source)).toContain("replay 9c2a0000 #611");
+  });
+  it("an interrupted session is no result: interrupted, error, no verdicts", async () => {
+    const { cfg, stateDir, deps } = setup();
+    const d = deps([toolUse("t1", "acme x"), toolResult("t1", "ok"), resultLine()]);
+    d.spawn = async () => ({
+      code: 0,
+      stdout: [toolUse("t1", "acme x"), toolResult("t1", "ok"), resultLine()].join("\n"),
+      stderr: "",
+      timedOut: false,
+      interrupted: true,
+    });
+    const r = await runDoctor(
+      { cfg, repo: repoWith(["acme x"]), targetBranch: "main", stateDir, replaySessions: 0 },
+      d,
+    );
+    expect(r).toMatchObject({ interrupted: true, error: "interrupted", results: [] });
+    expect(r.sessionId).toBe("7f1c0000-0000-0000-0000-000000000000");
+    expect(existsSync(d.tmpDir)).toBe(false);
   });
   it("a session with no result line, a non-zero exit or a timeout is an error, never all clear", async () => {
     const { cfg, stateDir, deps } = setup();
     const run = (lines: string[], code: number, timedOut: boolean) =>
       runDoctor(
-        { cfg, repo: repoWith(["acme x"]), targetBranch: "main", stateDir, replay: false },
+        { cfg, repo: repoWith(["acme x"]), targetBranch: "main", stateDir, replaySessions: 0 },
         deps(lines, code, timedOut),
       );
     expect((await run([], 1, false)).error).toMatch(/claude exited 1/);
@@ -941,7 +1019,7 @@ describe("runDoctor", () => {
       result: "usage limit reached",
     });
     const r = await runDoctor(
-      { cfg, repo: repoWith(["acme x"]), targetBranch: "main", stateDir, replay: false },
+      { cfg, repo: repoWith(["acme x"]), targetBranch: "main", stateDir, replaySessions: 0 },
       deps([line], 1),
     );
     expect(r.error).toBe("claude exited 1: usage limit reached");
@@ -950,7 +1028,7 @@ describe("runDoctor", () => {
     const { cfg, stateDir, deps } = setup();
     const go = (d: DoctorDeps) =>
       runDoctor(
-        { cfg, repo: repoWith(["acme x"]), targetBranch: "main", stateDir, replay: false },
+        { cfg, repo: repoWith(["acme x"]), targetBranch: "main", stateDir, replaySessions: 0 },
         d,
       );
     const timedOut = deps([], 0, true);
@@ -967,7 +1045,7 @@ describe("runDoctor", () => {
         repo: repoWith(["acme x"]),
         targetBranch: "main",
         stateDir: bad.stateDir,
-        replay: false,
+        replaySessions: 0,
       },
       badDeps,
     );
@@ -981,7 +1059,7 @@ describe("runDoctor", () => {
       throw new Error("spawn claude ENOENT");
     };
     const r = await runDoctor(
-      { cfg, repo: repoWith(["acme x"]), targetBranch: "main", stateDir, replay: false },
+      { cfg, repo: repoWith(["acme x"]), targetBranch: "main", stateDir, replaySessions: 0 },
       d,
     );
     expect(r.error).toBe("spawn claude ENOENT");
@@ -990,7 +1068,7 @@ describe("runDoctor", () => {
   it("a bad .foreman/settings.json is an error that names the file", async () => {
     const { cfg, stateDir, deps } = setup('{"allow":"x"}');
     const r = await runDoctor(
-      { cfg, repo: repoWith(["acme x"]), targetBranch: "main", stateDir, replay: false },
+      { cfg, repo: repoWith(["acme x"]), targetBranch: "main", stateDir, replaySessions: 0 },
       deps([resultLine()]),
     );
     expect(r.error).toMatch(/settings\.json/);
@@ -1070,6 +1148,18 @@ describe("scheduleDoctor", () => {
     reject(new Error("boom"));
     await new Promise((r) => setTimeout(r, 0));
     expect(st.read()).toMatchObject({ hash: "h2", ranAt: null, error: null });
+  });
+  it("an interrupted run patches nothing: the hash stays recorded with ranAt null", async () => {
+    const st = store();
+    let resolve: (r: DoctorReport) => void = () => {};
+    const run = () =>
+      new Promise<DoctorReport>((r) => {
+        resolve = r;
+      });
+    expect(scheduleDoctor({ state: st, hash: "h1", now: () => "t1", run })).toBe(true);
+    resolve(report({ interrupted: true, error: "interrupted" }));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(st.read()).toMatchObject({ hash: "h1", ranAt: null, error: null });
   });
   it("an unchanged hash never runs; a thrown run is recorded as an error", async () => {
     const st = store();

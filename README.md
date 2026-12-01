@@ -553,11 +553,13 @@ rejected
 
 What it tests: every entry of `doctor.commands` in `config.json`, plus `checks`, plus every
 command a past session was denied (read from the last `doctor.replaySessions` sessions' Claude
-Code transcripts; `--replay 0` skips that). `setup` is not tested: the foreman runs it itself,
+Code transcripts; `--replay <n>` overrides `doctor.replaySessions` for one run, and `--replay 0`
+turns replay off). `setup` is not tested: the foreman runs it itself,
 never a session. It runs one short `claude -p`
 session with exactly the settings a builder gets, in an empty directory, with a stub executable
-first on `PATH` for every command word, so the verdicts are real and nothing publishes,
-installs or pushes. A command that contains `$VAR`, `$(…)` or backticks is rejected before the
+first on `PATH` for every command word, so the verdicts are real and no stubbed program runs; a
+command that would run code through a shell or `node` directly, or change into a directory
+outside the probe, is rejected instead of run. A command that contains `$VAR`, `$(…)` or backticks is rejected before the
 session runs: `dontAsk` refuses shell expansion whatever the allow list says, so the fix is a
 script under `tools/`. A command the session never ran is `untested`, never `allowed`. A command
 that would run a program by absolute path, or a login shell (`bash -l`), is rejected too: the
@@ -572,7 +574,9 @@ The daemon runs the same probe in the background at start and whenever `.foreman
 and `next` and a banner on the page. It never gates a claim. The run is logged to `sessions.log`
 as role `doctor` and counts against the daily cap. The result survives a restart; a run cut short
 by a stop is retried. While a run is in flight and the inputs change again, the earlier result is
-discarded. A dry-run daemon never starts one.
+discarded. A dry-run daemon never starts one. `doctor`, `checks` and the rest of `config.json`
+are read at daemon start, so an edit there takes effect on the next restart; `settings.json` is
+re-read every tick.
 
 ### Hooks
 

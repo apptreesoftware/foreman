@@ -10,7 +10,6 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import type { z } from "zod";
 import type { ForemanConfig } from "./config.ts";
 import {
   childEnv,
@@ -24,7 +23,9 @@ import { log } from "./log.ts";
 import { writeSessionFiles } from "./prompts.ts";
 import { REPO_DIRNAME, type RepoConfig } from "./repo-config.ts";
 import { appendSession, readSessions, type SessionLogEntry } from "./sessions.ts";
-import type { DoctorStateSchema } from "./state-file.ts";
+import type { DoctorState } from "./state-file.ts";
+
+export type { DoctorState } from "./state-file.ts";
 
 /** One command the doctor will try, and where it came from. */
 export interface Candidate {
@@ -44,7 +45,35 @@ export const ABSOLUTE_PATH_ADVICE =
 export const LOGIN_SHELL_ADVICE =
   "login shell; macOS path_helper reorders PATH, so the doctor's stubs would be bypassed; drop -l";
 
+export const UNSTUBBED_CODE_ADVICE =
+  "runs code through a shell or node that the doctor cannot stub; move it under tools/ as a plain script, or drop it";
+
 const SHELLS = new Set(["sh", "bash", "zsh"]);
+const CODE_RUNNERS = new Set([...SHELLS, "node"]);
+const INLINE_CODE_FLAGS = ["-e", "-c", "-p", "--eval", "--print"];
+
+/** A path that leaves the probe's cwd: absolute, home-relative or up a level. */
+const outsideProbe = (w: string) => /^[/~]|^\.\./.test(w);
+
+/**
+ * Whether one simple command would run real code the doctor cannot stub: `claude` itself; a
+ * shell or `node` given inline code (`-c`, `-e`, `-p`, `--eval`, `--print`, or a shell flag
+ * cluster holding `c`, as in `-xc`) or a script outside the probe; or `cd`/`pushd` out of the
+ * probe (bare `cd` goes home), after which a relative script is no longer the probe's.
+ */
+function runsUnstubbedCode([program = "", ...rest]: string[]): boolean {
+  const args = rest.map((w) => w.replace(/^['"]+/, ""));
+  if (program === "claude") return true;
+  if (program === "cd" || program === "pushd")
+    return program === "cd" && args.length === 0 ? true : outsideProbe(args[0] ?? "");
+  if (!CODE_RUNNERS.has(program)) return false;
+  return args.some(
+    (w) =>
+      INLINE_CODE_FLAGS.some((f) => w.startsWith(f)) ||
+      (SHELLS.has(program) && /^-[A-Za-z]*c[A-Za-z]*$/.test(w)) ||
+      outsideProbe(w),
+  );
+}
 
 /** `-l`, `-lc`, `-cl`, `--login`: a flag that makes a shell a login shell. */
 const isLoginFlag = (w: string) => w === "--login" || /^-[A-Za-z]*l[A-Za-z]*$/.test(w);
@@ -54,7 +83,8 @@ const isLoginFlag = (w: string) => w === "--login" || /^-[A-Za-z]*l[A-Za-z]*$/.t
  * `$!` and backticks are refused outright by `--permission-mode dontAsk`. An absolute path at
  * any command position bypasses the stub directory on `PATH`, so the doctor would run the real
  * binary; so does a login shell (`bash -lc …`), whose `path_helper` puts the system directories
- * ahead of the stubs.
+ * ahead of the stubs. The shells, `node` and `claude` are never stubbed, so a candidate that hands
+ * them code to run (see `runsUnstubbedCode`) is refused too.
  */
 export function rejectReason(command: string): string | null {
   const c = command.trim();
@@ -69,6 +99,7 @@ export function rejectReason(command: string): string | null {
       if (isLoginFlag(w)) return LOGIN_SHELL_ADVICE;
     }
   }
+  if (programs.some(runsUnstubbedCode)) return UNSTUBBED_CODE_ADVICE;
   return null;
 }
 
@@ -332,7 +363,7 @@ export function commandWords(command: string): string[] {
 }
 
 /**
- * Every program any candidate runs, at every command position, so a compound `setup` line runs
+ * Every program any candidate runs, at every command position, so a compound line runs
  * nothing real either. The shells, `node` and `claude` are left alone (see `NEVER_STUBBED`).
  */
 export function stubNames(candidates: Candidate[]): string[] {
@@ -440,13 +471,15 @@ export interface DoctorReport {
   unexpected: string[];
   /** Why the session could not run. Set, the verdicts are meaningless and are left empty. */
   error: string | null;
+  /**
+   * The session was killed by the daemon's stop signal: not a result. `error` is "interrupted"
+   * and the daemon leaves the pending state alone, so the next start runs it again.
+   */
+  interrupted: boolean;
   /** The composed allow and deny lists the session ran under, for the "deny wins" note. */
   allow: string[];
   deny: string[];
 }
-
-/** What `state.json` keeps of the last daemon-run doctor. */
-export type DoctorState = z.infer<typeof DoctorStateSchema>;
 
 export function summarize(
   r: DoctorReport,
@@ -598,8 +631,11 @@ export interface DoctorRun {
   repo: RepoConfig;
   targetBranch: string;
   stateDir: string;
-  /** Mine past sessions' transcripts for denials (`--replay 0` and tests turn it off). */
-  replay: boolean;
+  /**
+   * How many past sessions to mine for denials: null uses `doctor.replaySessions`, 0 turns replay
+   * off (`--replay <n>` sets it).
+   */
+  replaySessions: number | null;
 }
 
 export interface DoctorDeps {
@@ -659,6 +695,7 @@ function emptyReport(): DoctorReport {
     rejected: [],
     unexpected: [],
     error: null,
+    interrupted: false,
     allow: [],
     deny: [],
   };
@@ -672,9 +709,11 @@ function emptyReport(): DoctorReport {
  */
 export async function runDoctor(run: DoctorRun, deps: DoctorDeps): Promise<DoctorReport> {
   const report = emptyReport();
-  const replay = run.replay
-    ? replayCandidates(deps.sessions, run.repo.doctor.replaySessions, deps.readTranscript)
-    : [];
+  const replay = replayCandidates(
+    deps.sessions,
+    run.replaySessions ?? run.repo.doctor.replaySessions,
+    deps.readTranscript,
+  );
   const { candidates, rejected } = collectCandidates(run.repo, replay);
   report.rejected = rejected;
   if (candidates.length === 0) return report;
@@ -728,6 +767,11 @@ export async function runDoctor(run: DoctorRun, deps: DoctorDeps): Promise<Docto
     report.costUsd = parsed.costUsd;
     report.turns = parsed.numTurns;
     report.durationMinutes = Math.round(parsed.durationMs / 6_000) / 10;
+    if (r.interrupted) {
+      report.interrupted = true;
+      report.error = "interrupted";
+      return report;
+    }
     if (r.timedOut) report.error = "timed out";
     else if (r.code !== 0) {
       const detail = r.stderr.trim() || parsed.resultText || "";
@@ -799,6 +843,11 @@ export function scheduleDoctor(o: {
   void o.run().then(
     (r) => {
       if (superseded()) return;
+      if (r.interrupted) {
+        // Cut short by shutdown: the pending entry (ranAt null) stays, so the next start retries.
+        log("info", "doctor interrupted; will retry on next start", { hash: o.hash.slice(0, 12) });
+        return;
+      }
       o.state.patch({
         doctor: {
           ...pending,

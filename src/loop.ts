@@ -191,7 +191,7 @@ export function realCtx(
           repo,
           targetBranch: ctx.targetBranch || "main",
           stateDir,
-          replay: true,
+          replaySessions: null,
         },
         realSpawn,
         ctx.signal,

@@ -43,7 +43,8 @@ export const USAGE = `foreman — one daemon per repository, driven by claude -p
   foreman [-p <name>] status [--watch] [--json] | next
   foreman [-p <name>] model [<name>|default] | cap [<n>|default]
   foreman [-p <name>] effort [<level>|default] [--issue <n>]   one task's effort; default high
-  foreman [-p <name>] doctor [--json] [--replay <n>]   which declared commands the permissions would deny
+  foreman [-p <name>] doctor [--json] [--replay <n>]   which declared commands the permissions would deny;
+                                       --replay <n> overrides doctor.replaySessions, 0 turns replay off
   foreman [-p <name>] logs [-f] | page
   foreman [-p <name>] launchd install | uninstall | status
   foreman [-p <name>] hooks run <preflight|session-env|before-session|after-session>
@@ -96,5 +97,17 @@ export function parsePhase(input: string): number {
   const n = Number(input);
   if (!Number.isInteger(n) || n < 1)
     throw new Error(`--phase must be a positive whole number, got "${input}"`);
+  return n;
+}
+
+/**
+ * `doctor --replay <n>`: absent is null (use `doctor.replaySessions`), `0` turns replay off.
+ * `Number("")` is 0 and `Number("1.5")` is 1.5; neither is a session count.
+ */
+export function parseReplay(value: string | null): number | null {
+  if (value === null) return null;
+  const n = Number(value);
+  if (value.trim() === "" || !Number.isInteger(n) || n < 0)
+    throw new Error("--replay takes a non-negative integer");
   return n;
 }
