@@ -2413,3 +2413,64 @@ describe("API refusals", () => {
     expect(n.parked).toEqual([`paused: usage limit until ${until.slice(11, 16)}Z`]);
   });
 });
+
+describe("runOnce doctor", () => {
+  // Same doubles as "tick outcome": preflight passes on this exec.
+  const okExec: Exec = async () => ({
+    code: 0,
+    stdout: '{"loggedIn":true,"authMethod":"claude.ai"}\nToken scopes: \'project\', \'repo\'\n',
+    stderr: "",
+  });
+  const stateDir = () => mkdtempSync(join(tmpdir(), "tt-loop-doctor-"));
+
+  it("runs the doctor once per settings hash, in the background, and only with a state store", async () => {
+    const { gh } = fakeGh([]);
+    const mem = memState();
+    let runs = 0;
+    const doctor = async () => {
+      runs++;
+      return {
+        sessionId: "s",
+        durationMinutes: 0,
+        costUsd: 0,
+        results: [],
+        rejected: [],
+        unexpected: [],
+        error: null,
+        allow: [],
+        deny: [],
+      };
+    };
+    const c = ctx({
+      gh,
+      exec: okExec,
+      stateDir: stateDir(),
+      planFiles: async () => [],
+      state: mem.store,
+      doctor,
+    });
+    await runOnce(c);
+    await runOnce(c);
+    expect(runs).toBe(1);
+    expect((mem.get().doctor as { hash: string }).hash).toMatch(/^[0-9a-f]{64}$/);
+    // The settings file changing is a new hash.
+    const c2 = ctx({
+      ...c,
+      readFile: (p) => (p.endsWith("/.foreman/settings.json") ? '{"allow":["Bash(x *)"]}' : null),
+    });
+    await runOnce(c2);
+    expect(runs).toBe(2);
+    // No store (--once, tests): never runs.
+    await runOnce(
+      ctx({
+        gh,
+        exec: okExec,
+        stateDir: stateDir(),
+        planFiles: async () => [],
+        state: null,
+        doctor,
+      }),
+    );
+    expect(runs).toBe(2);
+  });
+});

@@ -25,6 +25,7 @@ import {
   replayCandidates,
   runDoctor,
   scanBashCalls,
+  scheduleDoctor,
   stubNames,
   suggestAllow,
   summarize,
@@ -853,5 +854,79 @@ describe("runDoctor", () => {
       deps([resultLine()]),
     );
     expect(r.error).toMatch(/settings\.json/);
+  });
+});
+
+describe("scheduleDoctor", () => {
+  function store() {
+    let s: { doctor: import("./doctor.ts").DoctorState | null } = { doctor: null };
+    return {
+      get: () => s as never,
+      patch: (p: Partial<typeof s>) => {
+        s = { ...s, ...p };
+        return s as never;
+      },
+      read: () => s.doctor,
+    };
+  }
+  it("records the hash at once, runs in the background, then records the summary", async () => {
+    const st = store();
+    let resolve: (r: DoctorReport) => void = () => {};
+    const run = () =>
+      new Promise<DoctorReport>((r) => {
+        resolve = r;
+      });
+    expect(
+      scheduleDoctor({ state: st, hash: "h1", now: () => "2026-12-01T00:00:00.000Z", run }),
+    ).toBe(true);
+    expect(st.read()).toEqual({
+      hash: "h1",
+      ranAt: null,
+      denied: 0,
+      allowed: 0,
+      untested: 0,
+      rejected: 0,
+      sessionId: null,
+      error: null,
+    });
+    // Same hash while in flight: nothing new is started.
+    expect(scheduleDoctor({ state: st, hash: "h1", now: () => "x", run })).toBe(false);
+    resolve(report({ results: [{ command: "a", source: "s", verdict: "denied" }] }));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(st.read()).toMatchObject({
+      hash: "h1",
+      ranAt: "2026-12-01T00:00:00.000Z",
+      denied: 1,
+      sessionId: "7f1c0000-0000-0000-0000-000000000000",
+      error: null,
+    });
+  });
+  it("an unchanged hash never runs; a thrown run is recorded as an error", async () => {
+    const st = store();
+    st.patch({
+      doctor: {
+        hash: "h1",
+        ranAt: "t",
+        denied: 0,
+        allowed: 1,
+        untested: 0,
+        rejected: 0,
+        sessionId: "s",
+        error: null,
+      },
+    });
+    let runs = 0;
+    const counted = async () => {
+      runs++;
+      return report();
+    };
+    expect(scheduleDoctor({ state: st, hash: "h1", now: () => "x", run: counted })).toBe(false);
+    expect(runs).toBe(0);
+    const boom = async (): Promise<DoctorReport> => {
+      throw new Error("boom");
+    };
+    expect(scheduleDoctor({ state: st, hash: "h2", now: () => "x", run: boom })).toBe(true);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(st.read()).toMatchObject({ hash: "h2", ranAt: "x", error: "boom" });
   });
 });

@@ -19,6 +19,13 @@ import {
   type Spawner,
   transcriptPath,
 } from "./dispatch.ts";
+import {
+  type DoctorReport,
+  doctorHash,
+  realDoctor,
+  repoSettingsText,
+  scheduleDoctor,
+} from "./doctor.ts";
 import type { Exec } from "./exec.ts";
 import { realExec } from "./exec.ts";
 import { appendFeed, type FeedEntry } from "./feed.ts";
@@ -42,7 +49,7 @@ import {
 import { matchedSkipLabels } from "./pick.ts";
 import { fetchOrigin, listPlanFilesOnMain, readPlanFileOnMain } from "./plans.ts";
 import { graphqlBudget, preflight } from "./preflight.ts";
-import { writeSessionFiles } from "./prompts.ts";
+import { PACKAGE_ROOT, writeSessionFiles } from "./prompts.ts";
 import { ledgerInterrupt } from "./release.ts";
 import { defaultRepoConfig, type RepoConfig, resolveTargetBranch } from "./repo-config.ts";
 import {
@@ -118,6 +125,11 @@ export interface Ctx {
   instance: string;
   /** Appends one line per hook run to `<stateDir>/logs/hooks.log`. */
   hookLog: (line: string) => void;
+  /**
+   * Runs one `foreman doctor` against the clone's `.foreman/`; absent in tests that do not care.
+   * `runOnce` starts it in the background whenever `doctorHash` changes, never gating a claim.
+   */
+  doctor?: () => Promise<DoctorReport>;
 }
 
 export function realCtx(
@@ -172,6 +184,14 @@ export function realCtx(
     targetBranch,
     instance,
     hookLog,
+    doctor: () =>
+      realDoctor({
+        cfg,
+        repo,
+        targetBranch: ctx.targetBranch || "main",
+        stateDir,
+        replay: true,
+      }),
   };
   return ctx;
 }
@@ -1267,6 +1287,17 @@ export async function runOnce(ctx: Ctx): Promise<TickOutcome> {
   if (!pre.ok) {
     log("warn", "preflight failed; sleeping", { reason: pre.reason });
     return { didWork: false, action: null };
+  }
+  // Preflight has just confirmed `claude` and `gh` work, so this is the first safe moment. In
+  // the background: a denial is a warning on the page, never a reason to skip a claim.
+  if (ctx.state && ctx.doctor) {
+    const hash = doctorHash(
+      repoSettingsText(ctx.cfg.repoDir, ctx.readFile),
+      ctx.repo,
+      ctx.readFile(join(PACKAGE_ROOT, "settings", "headless.json")) ?? "",
+    );
+    if (scheduleDoctor({ state: ctx.state, hash, now: ctx.now, run: ctx.doctor }))
+      log("info", "doctor started", { hash: hash.slice(0, 12) });
   }
   // Free `rateLimit` reads around the tick's two phases, so the page can say whether the hourly
   // GraphQL budget went on the loop's own reads, the session it dispatched, or something else.

@@ -12,10 +12,18 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type { z } from "zod";
 import type { ForemanConfig } from "./config.ts";
-import { childEnv, parseResult, type Spawner, trustWorktree } from "./dispatch.ts";
+import {
+  childEnv,
+  parseResult,
+  realSpawn,
+  type Spawner,
+  transcriptPath,
+  trustWorktree,
+} from "./dispatch.ts";
+import { log } from "./log.ts";
 import { writeSessionFiles } from "./prompts.ts";
-import type { RepoConfig } from "./repo-config.ts";
-import type { SessionLogEntry } from "./sessions.ts";
+import { REPO_DIRNAME, type RepoConfig } from "./repo-config.ts";
+import { appendSession, readSessions, type SessionLogEntry } from "./sessions.ts";
 import type { DoctorStateSchema } from "./state-file.ts";
 
 /** One command the doctor will try, and where it came from. */
@@ -646,4 +654,98 @@ export async function runDoctor(run: DoctorRun, deps: DoctorDeps): Promise<Docto
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+}
+
+/**
+ * Starts a run when the inputs changed since the last one, and never awaits it: the tick goes
+ * on. The hash is recorded first, so one bad run does not start another every tick; the summary
+ * lands on `state.doctor` when the run ends. Returns whether a run was started.
+ */
+export function scheduleDoctor(o: {
+  state: { get(): { doctor: DoctorState | null }; patch(p: { doctor: DoctorState }): unknown };
+  hash: string;
+  now: () => string;
+  run: () => Promise<DoctorReport>;
+}): boolean {
+  if (o.state.get().doctor?.hash === o.hash) return false;
+  const pending: DoctorState = {
+    hash: o.hash,
+    ranAt: null,
+    denied: 0,
+    allowed: 0,
+    untested: 0,
+    rejected: 0,
+    sessionId: null,
+    error: null,
+  };
+  o.state.patch({ doctor: pending });
+  void o.run().then(
+    (r) => {
+      o.state.patch({
+        doctor: {
+          ...pending,
+          ...summarize(r),
+          ranAt: o.now(),
+          sessionId: r.sessionId,
+          error: r.error,
+        },
+      });
+      log("info", "doctor finished", { ...summarize(r), error: r.error, sessionId: r.sessionId });
+    },
+    (err) => {
+      const error = err instanceof Error ? err.message : String(err);
+      o.state.patch({ doctor: { ...pending, ranAt: o.now(), error } });
+      log("warn", "doctor failed", { error });
+    },
+  );
+  return true;
+}
+
+/** The clone's `.foreman/settings.json` text, as `doctorHash` wants it. */
+export function repoSettingsText(
+  repoDir: string,
+  readFile: (p: string) => string | null,
+): string | null {
+  return readFile(join(repoDir, REPO_DIRNAME, "settings.json"));
+}
+
+/**
+ * Production wiring: real spawner, `sessions.log`, Claude Code's transcripts under the
+ * instance's worktrees, a fresh temp dir under `<stateDir>/doctor/`. Logs the run to
+ * `sessions.log` as role `doctor`, issue 0, so it counts against the daily cap like any session.
+ */
+export async function realDoctor(
+  run: DoctorRun,
+  spawn: Spawner = realSpawn,
+): Promise<DoctorReport> {
+  const readTranscript = (issue: number, sessionId: string): string | null => {
+    const p = transcriptPath(join(run.cfg.workDir, String(issue)), sessionId);
+    return existsSync(p) ? readFileSync(p, "utf8") : null;
+  };
+  const started = Date.now();
+  const report = await runDoctor(run, {
+    spawn,
+    sessions: readSessions(run.stateDir),
+    readTranscript,
+    env: process.env,
+    tmpDir: join(run.stateDir, "doctor", randomUUID()),
+  });
+  if (report.sessionId !== null)
+    appendSession(run.stateDir, {
+      t: new Date().toISOString(),
+      host: run.cfg.host,
+      role: DOCTOR_ROLE,
+      issue: 0,
+      sessionId: report.sessionId,
+      attempt: 1,
+      costUsd: report.costUsd,
+      outcome: report.error === null ? "doctor" : "doctor_failed",
+      title: "foreman doctor",
+      model: "haiku",
+      turns: 0,
+      durationMinutes: report.durationMinutes || Math.round((Date.now() - started) / 6_000) / 10,
+      denials: summarize(report).denied,
+      subtype: report.error === null ? "success" : "error",
+    });
+  return report;
 }
