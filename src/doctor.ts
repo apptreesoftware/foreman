@@ -1031,6 +1031,19 @@ export async function runDoctor(run: DoctorRun, deps: DoctorDeps): Promise<Docto
     report.deny = composed.permissions.deny;
     const bin = join(dir, "bin");
     writeStubs(bin, stubNames(candidates));
+    // The stubs go first on PATH through the settings' `env`, which Claude Code applies to the
+    // session after it starts, so its Bash tool sees them. Putting them on the spawn env instead
+    // would also shadow programs a `claude` launcher script runs before Claude Code starts (a
+    // stub `mv` broke one live). Ours wins for PATH; any other `env` key is kept.
+    const withEnv = composed as typeof composed & { env?: Record<string, string> };
+    writeFileSync(
+      settingsPath,
+      `${JSON.stringify(
+        { ...withEnv, env: { ...withEnv.env, PATH: `${bin}:${deps.env.PATH ?? ""}` } },
+        null,
+        2,
+      )}\n`,
+    );
     mkdirSync(cwd, { recursive: true });
     // A builder's worktree carries the served repository's project settings; so does the probe.
     const projectSettings = join(run.cfg.repoDir, ".claude", "settings.json");
@@ -1040,7 +1053,7 @@ export async function runDoctor(run: DoctorRun, deps: DoctorDeps): Promise<Docto
     }
     trustWorktree(cwd, claudeJson);
     const sessionId = deps.sessionId ?? randomUUID();
-    const env = childEnv(deps.env, { PATH: `${bin}:${deps.env.PATH ?? ""}` });
+    const env = childEnv(deps.env, {});
     // Every pass's stream, so a command run in any pass counts.
     const lines: string[] = [];
     let untested = candidates;

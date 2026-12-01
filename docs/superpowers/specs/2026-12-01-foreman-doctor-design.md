@@ -100,8 +100,12 @@ stay accepted.
   so base + repository allow/deny, the worktree denies for that directory and the target-branch
   denies are all present. The clone's `.foreman/` is used because the doctor is about the
   settings a builder *will* get, which the daemon reads from the clone at dispatch anyway.
-- `PATH`: `<tmp>/bin:` prefixed to the daemon's own `PATH`, through the same `childEnv` path a
-  role session uses (so `FORBIDDEN_ENV` stripping applies). `<tmp>/bin` holds one executable
+- `PATH`: `<tmp>/bin:` prefixed to the daemon's own `PATH`, set through the composed settings
+  file's `env` object (merged over any `env` already there; ours wins for `PATH` only), which
+  Claude Code applies to the session after it starts. The spawn env itself is the daemon's,
+  through the same `childEnv` path a role session uses (so `FORBIDDEN_ENV` stripping applies),
+  with `PATH` untouched: a `claude` launcher script that runs, say, `mv` while starting must
+  never see a stub. `<tmp>/bin` holds one executable
   per distinct program at every command position of every dispatched candidate (assignments and
   `time`/`command`/`exec`/`nohup`/`env` wrappers skipped): `#!/bin/sh` /
   `echo "doctor-stub: $0 $*"` / `exit 0`. `git`, `yarn` and the like are stubbed like anything

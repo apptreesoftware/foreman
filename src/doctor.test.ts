@@ -1018,17 +1018,25 @@ describe("runDoctor", () => {
     const cfg = parseConfig(
       JSON.stringify({ repo: "acme/widgets", host: "mac-a", repoDir, project: 1 }),
     );
-    const calls: Array<{ cmd: string; args: string[]; opts: SpawnOptions }> = [];
+    const calls: Array<{
+      cmd: string;
+      args: string[];
+      opts: SpawnOptions;
+      settings?: { env?: Record<string, string> };
+    }> = [];
+    const tmpDir = join(stateDir, "doctor", "run1");
     const deps = (stdoutLines: string[], code = 0, timedOut = false, stderr = ""): DoctorDeps => ({
       spawn: async (cmd, args, opts) => {
-        calls.push({ cmd, args, opts });
+        // Read here: the tmp dir is gone once runDoctor returns.
+        const settings = JSON.parse(readFileSync(join(tmpDir, "settings.json"), "utf8"));
+        calls.push({ cmd, args, opts, settings });
         return { code, stdout: stdoutLines.join("\n"), stderr, timedOut, interrupted: false };
       },
       sessions: [],
       readTranscript: () => null,
       env: { PATH: "/usr/bin", HOME: root, ANTHROPIC_API_KEY: "leak" },
       sessionId: "7f1c0000-0000-0000-0000-000000000000",
-      tmpDir: join(stateDir, "doctor", "run1"),
+      tmpDir,
       cwdDir: join(cfg.workDir, "doctor-run1"),
     });
     return { root, cfg, stateDir, calls, deps };
@@ -1088,7 +1096,9 @@ describe("runDoctor", () => {
     );
     expect(call?.opts.cwd).toBe(d.cwdDir);
     expect(d.cwdDir.startsWith(join(cfg.repoDir, ".worktrees"))).toBe(true);
-    expect(call?.opts.env.PATH).toBe(`${join(d.tmpDir, "bin")}:/usr/bin`);
+    // The launcher keeps the real PATH; only the session (and so its Bash tool) sees the stubs.
+    expect(call?.opts.env.PATH).toBe("/usr/bin");
+    expect(call?.settings?.env?.PATH).toBe(`${join(d.tmpDir, "bin")}:/usr/bin`);
     expect(call?.opts.env.ANTHROPIC_API_KEY).toBeUndefined();
     expect(call?.opts.input).toContain("1. acme list data\n2. yarn test");
     expect(existsSync(d.tmpDir)).toBe(false);
