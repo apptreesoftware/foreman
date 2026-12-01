@@ -426,14 +426,45 @@ export function classify(candidates: Candidate[], lines: string[]): Classificati
   return { results, unexpected };
 }
 
+const SUBCOMMAND = /^[A-Za-z][A-Za-z0-9_-]*$/;
+const INTERPRETERS = new Set([
+  "sh",
+  "bash",
+  "zsh",
+  "node",
+  "npx",
+  "python",
+  "python3",
+  "ruby",
+  "perl",
+  "deno",
+  "bun",
+]);
+const RELATIVE_PATH = /^[A-Za-z0-9_.][A-Za-z0-9_./+-]*$/;
+
+/** A script path an interpreter runs: relative, no `..` segment, no quotes or expansion. */
+function isRelativeScript(word: string): boolean {
+  return RELATIVE_PATH.test(word) && !word.split("/").includes("..");
+}
+
 /**
- * The allow line for ONE simple command: its first two words in the colon form, which Claude
- * Code documents as "this command and its arguments", so `Bash(acme build:*)` covers both
- * `acme build` and `acme build --watch`. A compound line is split by the caller first.
+ * The allow line for ONE simple command, in the colon form Claude Code documents as "this
+ * command and its arguments": the program (after `NAME=value` assignments and wrappers, see
+ * `programWords`) plus its second word only when that word is a plain subcommand
+ * (`Bash(acme build:*)` covers `acme build --watch`), or, for a script interpreter, a relative
+ * script path (`Bash(sh tools/check.sh:*)`). A flag, a file, a path or a quoted argument is not
+ * the command's identity, so `curl -s -o x` suggests `Bash(curl:*)`. A compound line is split by
+ * the caller first.
  */
 export function suggestAllow(command: string): string {
-  const prefix = command.trim().split(/\s+/).slice(0, 2).join(" ");
-  return `Bash(${prefix}:*)`;
+  const trimmed = command.trim();
+  const words = programWords(trimmed);
+  const program = words[0] ?? trimmed.split(/\s+/)[0] ?? "";
+  const second = words[1];
+  const keep =
+    second !== undefined &&
+    (SUBCOMMAND.test(second) || (INTERPRETERS.has(program) && isRelativeScript(second)));
+  return `Bash(${keep ? `${program} ${second}` : program}:*)`;
 }
 
 /**
@@ -636,10 +667,13 @@ export function renderReport(r: DoctorReport, instance: string): string {
   return `${lines.join("\n")}\n`;
 }
 
+const LABEL_CAP = 50;
+
 /**
  * `doctor --unique`: the summary line, then each distinct allow line the denials need and each
  * deny rule that refused one, with how many commands it accounts for, counts right-aligned in
- * one column across both groups. A failed run is the could-not-run line alone.
+ * one column across both groups. The label column is at most 50 wide; a longer label overflows
+ * rather than being cut. A failed run is the could-not-run line alone.
  */
 export function renderUnique(r: DoctorReport, instance: string): string {
   if (r.error !== null) return `${couldNotRun(r, instance)}\n`;
@@ -648,7 +682,7 @@ export function renderUnique(r: DoctorReport, instance: string): string {
     ...u.allow.map((x) => ({ label: `"${x.rule}"`, n: x.commands })),
     ...u.deny.map((x) => ({ label: x.rule, n: x.commands })),
   ];
-  const labelWidth = Math.max(0, ...rows.map((x) => x.label.length));
+  const labelWidth = Math.min(LABEL_CAP, Math.max(0, ...rows.map((x) => x.label.length)));
   const countWidth = Math.max(0, ...rows.map((x) => String(x.n).length));
   const row = (label: string, n: number) =>
     `  ${label.padEnd(labelWidth)}    ${String(n).padStart(countWidth)} command${n === 1 ? "" : "s"}`;

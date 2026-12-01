@@ -419,11 +419,35 @@ describe("classify", () => {
 });
 
 describe("suggestAllow", () => {
-  it("the first two words in the colon form: this command and its arguments", () => {
+  it("the program and a plain subcommand in the colon form: this command and its arguments", () => {
     expect(suggestAllow("acme list data --app x")).toBe("Bash(acme list:*)");
     expect(suggestAllow("yarn compile")).toBe("Bash(yarn compile:*)");
     expect(suggestAllow("uuidgen")).toBe("Bash(uuidgen:*)");
+    expect(suggestAllow("apptree session status")).toBe("Bash(apptree session:*)");
+    expect(suggestAllow("git push origin main")).toBe("Bash(git push:*)");
+    expect(suggestAllow("FOO=1 acme list data")).toBe("Bash(acme list:*)");
+  });
+  it("the program alone when the second word is a flag, a path, a file or quoted", () => {
+    expect(suggestAllow("curl -s -o x")).toBe("Bash(curl:*)");
+    expect(suggestAllow("tar -xf a")).toBe("Bash(tar:*)");
+    expect(suggestAllow("tar -x a")).toBe("Bash(tar:*)");
+    expect(suggestAllow("rm .gh-body.md")).toBe("Bash(rm:*)");
+    expect(suggestAllow("rm /Users/x/repo/.gh-body.md")).toBe("Bash(rm:*)");
+    expect(suggestAllow("cd node_modules/x")).toBe("Bash(cd:*)");
+    expect(suggestAllow("tr '\\n' ' '")).toBe("Bash(tr:*)");
+    expect(suggestAllow("tee .validation-artifacts/674/00-compile.txt")).toBe("Bash(tee:*)");
+    expect(suggestAllow("xargs -n1")).toBe("Bash(xargs:*)");
+    expect(suggestAllow("jq -c '.a'")).toBe("Bash(jq:*)");
+    expect(suggestAllow("acme KEY=v")).toBe("Bash(acme:*)");
+  });
+  it("an interpreter keeps a relative script path: the script is the identity", () => {
     expect(suggestAllow("sh tools/validate.sh")).toBe("Bash(sh tools/validate.sh:*)");
+    expect(suggestAllow("sh tools/drift/check.sh x")).toBe("Bash(sh tools/drift/check.sh:*)");
+    expect(suggestAllow("node tools/x.js")).toBe("Bash(node tools/x.js:*)");
+    expect(suggestAllow("bash ./run.sh")).toBe("Bash(bash ./run.sh:*)");
+    expect(suggestAllow("sh ../other/x.sh")).toBe("Bash(sh:*)");
+    expect(suggestAllow("sh /abs/x.sh")).toBe("Bash(sh:*)");
+    expect(suggestAllow("node -e 1")).toBe("Bash(node:*)");
   });
 });
 
@@ -643,7 +667,7 @@ describe("uniqueRules", () => {
       allow: [
         { rule: "Bash(acme session:*)", commands: 3 },
         { rule: "Bash(acme collection:*)", commands: 1 },
-        { rule: "Bash(jq -c:*)", commands: 1 },
+        { rule: "Bash(jq:*)", commands: 1 },
       ],
       deny: [],
     });
@@ -708,7 +732,7 @@ describe("renderUnique", () => {
         "add to .foreman/settings.json allow:",
         '  "Bash(acme session:*)"       12 commands',
         '  "Bash(acme collection:*)"     1 command',
-        '  "Bash(jq -c:*)"               1 command',
+        '  "Bash(jq:*)"                  1 command',
         "",
         "denied by a deny rule (an allow line cannot help):",
         "  Bash(acme use *)              3 commands",
@@ -732,6 +756,13 @@ describe("renderUnique", () => {
         "mc",
       ),
     ).toBe("doctor: 0 denied, 1 allowed, 0 untested, 0 rejected  (session 7f1c0000, 0.4 min)\n");
+  });
+  it("caps the label column at 50: a longer label overflows, the rest align at 50", () => {
+    const long = `acme ${"x".repeat(60)}`;
+    const text = renderUnique(report({ results: [denied(long), denied("jq -c .")] }), "mc");
+    const label = `"Bash(acme ${"x".repeat(60)}:*)"`;
+    expect(text).toContain(`  ${label}    1 command`);
+    expect(text).toContain(`  ${'"Bash(jq:*)"'.padEnd(50)}    1 command`);
   });
   it("a failed run is the could-not-run line alone, without the rejected section", () => {
     expect(
