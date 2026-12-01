@@ -86,10 +86,16 @@ stay accepted.
 
 ### Session
 
-- cwd: a fresh temporary directory under `<stateDir>/doctor/`, removed afterwards. Not a git
-  worktree: nothing in the candidate list should need the repository, and the stubs make sure
-  nothing runs for real anyway. The directory is trusted in `~/.claude.json` the way worktrees
-  are, so project settings load.
+- cwd: a fresh empty directory beside the worktrees, `<workDir>/doctor-<id>`, removed
+  afterwards. It sits there, not under `<stateDir>`, because Claude Code checks redirect targets
+  and file-writing commands (`mkdir`, `mv`, `rm`, `tee`, `> file`) against the Edit/Write rules
+  and the working directory: a directory under `~/.foreman` is denied writes by the base
+  settings (`Edit(~/.foreman/**)`, `Write(~/.foreman/**)`), so a probe there would report
+  denials a builder in `<workDir>/<issue>` never meets. The settings, stubs and unused role
+  prompt still live in a temporary directory under `<stateDir>/doctor/`, also removed. Not a
+  git worktree: nothing in the candidate list should need the repository, and the stubs make
+  sure nothing runs for real anyway. The directory is trusted in `~/.claude.json` the way
+  worktrees are, so project settings load.
 - settings: `writeSessionFiles` output for the role `builder` against the clone's `.foreman/`,
   so base + repository allow/deny, the worktree denies for that directory and the target-branch
   denies are all present. The clone's `.foreman/` is used because the doctor is about the

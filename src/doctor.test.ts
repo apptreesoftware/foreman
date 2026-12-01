@@ -1019,6 +1019,7 @@ describe("runDoctor", () => {
       env: { PATH: "/usr/bin", HOME: root, ANTHROPIC_API_KEY: "leak" },
       sessionId: "7f1c0000-0000-0000-0000-000000000000",
       tmpDir: join(stateDir, "doctor", "run1"),
+      cwdDir: join(cfg.workDir, "doctor-run1"),
     });
     return { root, cfg, stateDir, calls, deps };
   }
@@ -1073,11 +1074,13 @@ describe("runDoctor", () => {
     expect(call?.args).toEqual(
       doctorArgs(join(d.tmpDir, "settings.json"), d.sessionId as string, 8),
     );
-    expect(call?.opts.cwd).toBe(join(d.tmpDir, "cwd"));
+    expect(call?.opts.cwd).toBe(d.cwdDir);
+    expect(d.cwdDir.startsWith(join(cfg.repoDir, ".worktrees"))).toBe(true);
     expect(call?.opts.env.PATH).toBe(`${join(d.tmpDir, "bin")}:/usr/bin`);
     expect(call?.opts.env.ANTHROPIC_API_KEY).toBeUndefined();
     expect(call?.opts.input).toContain("1. acme list data\n2. yarn test");
     expect(existsSync(d.tmpDir)).toBe(false);
+    expect(existsSync(d.cwdDir)).toBe(false);
   });
   it("passes the exact builder-like argv, strict MCP config included", () => {
     expect(doctorArgs("/s/settings.json", "sid", 8)).toEqual([
@@ -1164,7 +1167,7 @@ describe("runDoctor", () => {
     );
     expect(during).toEqual({ hasTrustDialogAccepted: true });
     const j = JSON.parse(readFileSync(claudeJson, "utf8"));
-    expect(j.projects[join(d.tmpDir, "cwd")]).toBeUndefined();
+    expect(j.projects[d.cwdDir]).toBeUndefined();
     expect(j).toEqual({ keep: 1, projects: { "/other": { a: 1 } } });
   });
   it("untrusts the probe cwd after a failed session too", async () => {
@@ -1175,7 +1178,7 @@ describe("runDoctor", () => {
       d,
     );
     const j = JSON.parse(readFileSync(join(root, ".claude.json"), "utf8"));
-    expect(j.projects[join(d.tmpDir, "cwd")]).toBeUndefined();
+    expect(j.projects[d.cwdDir]).toBeUndefined();
   });
   it("stubs exist while the session runs", async () => {
     const { cfg, stateDir, deps } = setup();
@@ -1282,6 +1285,7 @@ describe("runDoctor", () => {
     expect(r).toMatchObject({ interrupted: true, error: "interrupted", results: [] });
     expect(r.sessionId).toBe("7f1c0000-0000-0000-0000-000000000000");
     expect(existsSync(d.tmpDir)).toBe(false);
+    expect(existsSync(d.cwdDir)).toBe(false);
   });
   it("a session with no result line, a non-zero exit or a timeout is an error, never all clear", async () => {
     const { cfg, stateDir, deps } = setup();
@@ -1321,9 +1325,11 @@ describe("runDoctor", () => {
     const timedOut = deps([], 0, true);
     expect((await go(timedOut)).error).toBe("timed out");
     expect(existsSync(timedOut.tmpDir)).toBe(false);
+    expect(existsSync(timedOut.cwdDir)).toBe(false);
     const exited = deps([], 2, false, "boom");
     expect((await go(exited)).error).toBe("claude exited 2: boom");
     expect(existsSync(exited.tmpDir)).toBe(false);
+    expect(existsSync(exited.cwdDir)).toBe(false);
     const bad = setup('{"allow":"x"}');
     const badDeps = bad.deps([resultLine()]);
     const r = await runDoctor(
@@ -1338,6 +1344,7 @@ describe("runDoctor", () => {
     );
     expect(r.error).toMatch(/settings\.json/);
     expect(existsSync(badDeps.tmpDir)).toBe(false);
+    expect(existsSync(badDeps.cwdDir)).toBe(false);
   });
   it("a spawn that throws is an error with its message, and the tmp dir is removed", async () => {
     const { cfg, stateDir, deps } = setup();
@@ -1351,6 +1358,7 @@ describe("runDoctor", () => {
     );
     expect(r.error).toBe("spawn claude ENOENT");
     expect(existsSync(d.tmpDir)).toBe(false);
+    expect(existsSync(d.cwdDir)).toBe(false);
   });
   it("a bad .foreman/settings.json is an error that names the file", async () => {
     const { cfg, stateDir, deps } = setup('{"allow":"x"}');

@@ -896,8 +896,15 @@ export interface DoctorDeps {
   env: NodeJS.ProcessEnv;
   /** The probe session's id; `randomUUID()` when absent. */
   sessionId?: string;
-  /** Where the settings, stubs and cwd for this run live; removed afterwards. */
+  /** Where the settings, stubs and role prompt for this run live; removed afterwards. */
   tmpDir: string;
+  /**
+   * The probe session's working directory, beside the real worktrees (`<workDir>/doctor-<id>`);
+   * removed afterwards. Claude Code checks redirects and `mkdir`/`mv`/`rm`/`tee` against the
+   * Edit/Write rules and the cwd, and the base settings deny writes under `~/.foreman/**`, so a
+   * cwd under the state dir would deny what a builder's worktree allows.
+   */
+  cwdDir: string;
   /** The daemon's stop signal: aborting it kills the probe session. */
   signal?: AbortSignal;
 }
@@ -967,14 +974,15 @@ export async function runDoctor(run: DoctorRun, deps: DoctorDeps): Promise<Docto
   report.rejected = rejected;
   if (candidates.length === 0) return report;
   const dir = deps.tmpDir;
-  const cwd = join(dir, "cwd");
+  const cwd = deps.cwdDir;
   const claudeJson = join(deps.env.HOME ?? homedir(), ".claude.json");
   try {
     mkdirSync(dir, { recursive: true });
     let settingsPath: string;
     try {
-      // The clone's `.foreman/`, as the daemon reads it at dispatch; `worktreeDenies` for the
-      // clone are harmless here. The role prompt it also writes is unused.
+      // The clone's `.foreman/`, as the daemon reads it at dispatch. The cwd sits inside the
+      // clone, so `worktreeDenies` for the clone apply as they do in a worktree. The role prompt
+      // it also writes is unused.
       settingsPath = writeSessionFiles(
         dir,
         run.cfg.repoDir,
@@ -1036,6 +1044,7 @@ export async function runDoctor(run: DoctorRun, deps: DoctorDeps): Promise<Docto
     return report;
   } finally {
     untrust(cwd, claudeJson);
+    rmSync(cwd, { recursive: true, force: true });
     rmSync(dir, { recursive: true, force: true });
   }
 }
@@ -1128,8 +1137,9 @@ export function repoSettingsText(
 
 /**
  * Production wiring: real spawner, `sessions.log`, Claude Code's transcripts under the
- * instance's worktrees, a fresh temp dir under `<stateDir>/doctor/`. Logs the run to
- * `sessions.log` as role `doctor`, issue 0, so it counts against the daily cap like any session.
+ * instance's worktrees, a fresh temp dir under `<stateDir>/doctor/` and a probe cwd beside the
+ * worktrees. Logs the run to `sessions.log` as role `doctor`, issue 0, so it counts against the
+ * daily cap like any session.
  */
 export async function realDoctor(
   run: DoctorRun,
@@ -1141,12 +1151,14 @@ export async function realDoctor(
     return existsSync(p) ? readFileSync(p, "utf8") : null;
   };
   const started = Date.now();
+  const id = randomUUID();
   const report = await runDoctor(run, {
     spawn,
     sessions: readSessions(run.stateDir),
     readTranscript,
     env: process.env,
-    tmpDir: join(run.stateDir, "doctor", randomUUID()),
+    tmpDir: join(run.stateDir, "doctor", id),
+    cwdDir: join(run.cfg.workDir, `doctor-${id}`),
     signal,
   });
   if (report.sessionId !== null)

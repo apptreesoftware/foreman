@@ -556,7 +556,9 @@ command a past session was denied (read from the last `doctor.replaySessions` se
 Code transcripts; `--replay <n>` overrides `doctor.replaySessions` for one run, and `--replay 0`
 turns replay off). `setup` is not tested: the foreman runs it itself,
 never a session. It runs one short `claude -p`
-session with exactly the settings a builder gets, in an empty directory, with a stub executable
+session with exactly the settings a builder gets, in an empty directory beside the worktrees
+(`<workDir>/doctor-<id>`, because Claude Code's write checks depend on where the cwd is and a
+directory under `~/.foreman` is denied writes by the base settings), with a stub executable
 first on `PATH` for every command word, so the verdicts are real and no stubbed program runs; a
 command that would run code through a shell or `node` directly, or change into a directory
 outside the probe, is rejected instead of run. A command that contains `$VAR`, `$(…)` or backticks is rejected before the
