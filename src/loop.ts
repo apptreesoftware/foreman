@@ -185,13 +185,17 @@ export function realCtx(
     instance,
     hookLog,
     doctor: () =>
-      realDoctor({
-        cfg,
-        repo,
-        targetBranch: ctx.targetBranch || "main",
-        stateDir,
-        replay: true,
-      }),
+      realDoctor(
+        {
+          cfg,
+          repo,
+          targetBranch: ctx.targetBranch || "main",
+          stateDir,
+          replay: true,
+        },
+        realSpawn,
+        ctx.signal,
+      ),
   };
   return ctx;
 }
@@ -1290,7 +1294,9 @@ export async function runOnce(ctx: Ctx): Promise<TickOutcome> {
   }
   // Preflight has just confirmed `claude` and `gh` work, so this is the first safe moment. In
   // the background: a denial is a warning on the page, never a reason to skip a claim.
-  if (ctx.state && ctx.doctor) {
+  // The doctor may run alongside this tick's role session, so it can take the day one session
+  // past the cap; by design, since it never gates a claim.
+  if (ctx.state && ctx.doctor && !ctx.dryRun) {
     const hash = doctorHash(
       repoSettingsText(ctx.cfg.repoDir, ctx.readFile),
       ctx.repo,

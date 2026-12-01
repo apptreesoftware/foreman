@@ -690,6 +690,16 @@ describe("runDoctor", () => {
     );
     expect(seen).toBe(false);
   });
+  it("hands the daemon's abort signal to the spawner, so stop kills the probe", async () => {
+    const { cfg, stateDir, calls, deps } = setup();
+    const d = deps([resultLine()]);
+    const signal = new AbortController().signal;
+    await runDoctor(
+      { cfg, repo: repoWith(["acme x"]), targetBranch: "main", stateDir, replay: false },
+      { ...d, signal },
+    );
+    expect(calls[0]?.opts.signal).toBe(signal);
+  });
   it("trusts the probe cwd in <HOME>/.claude.json so project settings load", async () => {
     const { root, cfg, stateDir, deps } = setup();
     const d = deps([resultLine()]);
@@ -900,6 +910,36 @@ describe("scheduleDoctor", () => {
       sessionId: "7f1c0000-0000-0000-0000-000000000000",
       error: null,
     });
+  });
+  it("a run superseded by a newer hash is discarded, never overwriting the newer run", async () => {
+    const st = store();
+    const resolvers: Array<(r: DoctorReport) => void> = [];
+    const run = () =>
+      new Promise<DoctorReport>((r) => {
+        resolvers.push(r);
+      });
+    expect(scheduleDoctor({ state: st, hash: "h1", now: () => "t1", run })).toBe(true);
+    expect(scheduleDoctor({ state: st, hash: "h2", now: () => "t2", run })).toBe(true);
+    expect(st.read()).toMatchObject({ hash: "h2", ranAt: null });
+    resolvers[0]?.(report({ results: [{ command: "a", source: "s", verdict: "denied" }] }));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(st.read()).toMatchObject({ hash: "h2", ranAt: null, denied: 0 });
+    resolvers[1]?.(report({ results: [{ command: "a", source: "s", verdict: "allowed" }] }));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(st.read()).toMatchObject({ hash: "h2", ranAt: "t2", allowed: 1, denied: 0 });
+  });
+  it("a thrown run superseded by a newer hash is discarded too", async () => {
+    const st = store();
+    let reject: (e: Error) => void = () => {};
+    const boom = () =>
+      new Promise<DoctorReport>((_, rj) => {
+        reject = rj;
+      });
+    scheduleDoctor({ state: st, hash: "h1", now: () => "t1", run: boom });
+    scheduleDoctor({ state: st, hash: "h2", now: () => "t2", run: () => new Promise(() => {}) });
+    reject(new Error("boom"));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(st.read()).toMatchObject({ hash: "h2", ranAt: null, error: null });
   });
   it("an unchanged hash never runs; a thrown run is recorded as an error", async () => {
     const st = store();

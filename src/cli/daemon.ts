@@ -164,6 +164,8 @@ export async function runDaemon(
       // A restart during a usage-limit pause must not dispatch straight into the limit.
       pausedUntil: previous?.pausedUntil ?? null,
       pauseReason: previous?.pauseReason ?? null,
+      // The last finished doctor result; a run cut short by shutdown (ranAt null) is retried.
+      doctor: previous?.doctor?.ranAt ? previous.doctor : null,
     }),
   );
   // `go` is the owner overruling a usage-limit pause (the limit was raised, or it reset early):

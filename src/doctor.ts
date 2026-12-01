@@ -529,6 +529,8 @@ export interface DoctorDeps {
   sessionId?: string;
   /** Where the settings, stubs and cwd for this run live; removed afterwards. */
   tmpDir: string;
+  /** The daemon's stop signal: aborting it kills the probe session. */
+  signal?: AbortSignal;
 }
 
 export const DOCTOR_TIMEOUT_MS = 15 * 60_000;
@@ -632,6 +634,7 @@ export async function runDoctor(run: DoctorRun, deps: DoctorDeps): Promise<Docto
       env: childEnv(deps.env, { PATH: `${bin}:${deps.env.PATH ?? ""}` }),
       input: doctorPrompt(candidates),
       timeoutMs: DOCTOR_TIMEOUT_MS,
+      signal: deps.signal,
     });
     const lines = r.stdout.split("\n");
     const parsed = parseResult(r.stdout, r.timedOut);
@@ -679,8 +682,17 @@ export function scheduleDoctor(o: {
     error: null,
   };
   o.state.patch({ doctor: pending });
+  // A newer hash may have been scheduled while this run was in flight; its result is stale.
+  const superseded = (): boolean => {
+    if (o.state.get().doctor?.hash === o.hash) return false;
+    log("info", "doctor result discarded; inputs changed during the run", {
+      hash: o.hash.slice(0, 12),
+    });
+    return true;
+  };
   void o.run().then(
     (r) => {
+      if (superseded()) return;
       o.state.patch({
         doctor: {
           ...pending,
@@ -694,6 +706,7 @@ export function scheduleDoctor(o: {
     },
     (err) => {
       const error = err instanceof Error ? err.message : String(err);
+      if (superseded()) return;
       o.state.patch({ doctor: { ...pending, ranAt: o.now(), error } });
       log("warn", "doctor failed", { error });
     },
@@ -717,6 +730,7 @@ export function repoSettingsText(
 export async function realDoctor(
   run: DoctorRun,
   spawn: Spawner = realSpawn,
+  signal?: AbortSignal,
 ): Promise<DoctorReport> {
   const readTranscript = (issue: number, sessionId: string): string | null => {
     const p = transcriptPath(join(run.cfg.workDir, String(issue)), sessionId);
@@ -729,6 +743,7 @@ export async function realDoctor(
     readTranscript,
     env: process.env,
     tmpDir: join(run.stateDir, "doctor", randomUUID()),
+    signal,
   });
   if (report.sessionId !== null)
     appendSession(run.stateDir, {

@@ -320,6 +320,8 @@ export const DoctorStateSchema = z.object({
   error: z.string().nullable(),
 });
 
+export type DoctorState = z.infer<typeof DoctorStateSchema>;
+
 export const ForemanStateSchema = z.object({
   version: z.literal(1),
   pid: z.number().int(),
@@ -389,6 +391,8 @@ export function initialState(o: {
   /** Carried over, so a restart during a usage-limit pause does not dispatch into the limit. */
   pausedUntil?: string | null;
   pauseReason?: string | null;
+  /** Carried over when the previous run finished, so a restart keeps the last result. */
+  doctor?: DoctorState | null;
 }): ForemanState {
   return {
     version: 1,
@@ -399,6 +403,7 @@ export function initialState(o: {
     theme: o.theme ?? null,
     pausedUntil: o.pausedUntil ?? null,
     pauseReason: o.pauseReason ?? null,
+    doctor: o.doctor ?? null,
     exitedAt: null,
     lastTickAt: null,
     nextTickAt: null,
@@ -410,7 +415,6 @@ export function initialState(o: {
     unfinished: null,
     board: null,
     budget: null,
-    doctor: null,
   };
 }
 

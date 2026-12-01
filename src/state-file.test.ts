@@ -122,6 +122,29 @@ describe("state file", () => {
       }).theme,
     ).toBe("teal");
   });
+  it("initialState carries a previous doctor result through a round trip; omitted is null", () => {
+    const dir = mkdtempSync(join(tmpdir(), "tt-state-"));
+    const o = {
+      pid: 1,
+      host: "h",
+      configPath: "/c",
+      dryRun: false,
+      startedAt: "2026-09-03T12:00:00.000Z",
+    };
+    const doctor = {
+      hash: "h1",
+      ranAt: "2026-09-03T11:00:00.000Z",
+      denied: 1,
+      allowed: 2,
+      untested: 0,
+      rejected: 0,
+      sessionId: "s",
+      error: null,
+    };
+    writeState(dir, initialState({ ...o, doctor }));
+    expect(readState(dir)?.doctor).toEqual(doctor);
+    expect(initialState(o).doctor).toBeNull();
+  });
   it("StateStore.patch merges and persists", () => {
     const dir = mkdtempSync(join(tmpdir(), "tt-state-"));
     const store = new StateStore(dir, base());

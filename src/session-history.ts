@@ -1,3 +1,4 @@
+import { DOCTOR_ROLE } from "./doctor.ts";
 import { localDate } from "./preflight.ts";
 import type { SessionLogEntry } from "./sessions.ts";
 import type { Board } from "./state-file.ts";
@@ -122,6 +123,8 @@ export function describeSessionHistory(
   for (const e of inRange) {
     roles.set(e.role, roles.get(e.role) ?? []);
     roles.get(e.role)?.push(e);
+    // The doctor logs as issue 0; it is not a task, so it stays out of the per-task table.
+    if (e.role === DOCTOR_ROLE) continue;
     issues.set(e.issue, issues.get(e.issue) ?? []);
     issues.get(e.issue)?.push(e);
   }

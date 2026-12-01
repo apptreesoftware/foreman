@@ -48,6 +48,17 @@ describe("describeSessionHistory", () => {
     expect(h.byIssue[0]?.entries.map((e) => e.role)).toEqual(["reviewer", "builder"]);
   });
 
+  it("keeps doctor sessions out of byIssue but in totals and byRole", () => {
+    const entries = [
+      entry({ issue: 1, role: "builder", costUsd: 4 }),
+      entry({ issue: 0, role: "doctor", costUsd: 0.5 }),
+    ];
+    const h = describeSessionHistory(entries, all, new Map());
+    expect(h.byIssue.map((r) => r.issue)).toEqual([1]);
+    expect(h.totals.spendUsd).toBe(4.5);
+    expect(h.totals.sessions).toBe(2);
+    expect(h.byRole.map((r) => r.role)).toContain("doctor");
+  });
   it("fills zero days between the first and last entry", () => {
     const h = describeSessionHistory(
       [entry(), entry({ t: "2026-10-10T12:00:00.000Z" })],

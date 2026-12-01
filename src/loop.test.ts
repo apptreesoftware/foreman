@@ -2473,4 +2473,36 @@ describe("runOnce doctor", () => {
     );
     expect(runs).toBe(2);
   });
+  it("never starts a doctor under dry run", async () => {
+    const { gh } = fakeGh([]);
+    const mem = memState();
+    let runs = 0;
+    const doctor = async () => {
+      runs++;
+      return {
+        sessionId: "s",
+        durationMinutes: 0,
+        costUsd: 0,
+        results: [],
+        rejected: [],
+        unexpected: [],
+        error: null,
+        allow: [],
+        deny: [],
+      };
+    };
+    await runOnce(
+      ctx({
+        gh,
+        exec: okExec,
+        stateDir: stateDir(),
+        planFiles: async () => [],
+        state: mem.store,
+        doctor,
+        dryRun: true,
+      }),
+    );
+    expect(runs).toBe(0);
+    expect(mem.get().doctor ?? null).toBeNull();
+  });
 });
