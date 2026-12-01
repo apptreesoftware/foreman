@@ -206,3 +206,65 @@ export function doctorPrompt(candidates: Candidate[]): string {
     "",
   ].join("\n");
 }
+
+export type Verdict = "allowed" | "denied" | "untested";
+export interface CandidateResult extends Candidate {
+  verdict: Verdict;
+}
+export interface Classification {
+  results: CandidateResult[];
+  /** Commands the session ran that were not candidates: the model reworded something. */
+  unexpected: string[];
+}
+
+/**
+ * A candidate is `denied` when a call with exactly its text got the dontAsk denial, `allowed`
+ * when such a call got any other result (an ordinary error means the rule let it run), and
+ * `untested` when the session never made that call. First call per command wins.
+ */
+export function classify(candidates: Candidate[], lines: string[]): Classification {
+  const byCommand = new Map<string, boolean>();
+  for (const c of scanBashCalls(lines)) {
+    const key = c.command.trim();
+    if (!byCommand.has(key)) byCommand.set(key, c.denied);
+  }
+  const results = candidates.map((c): CandidateResult => {
+    const denied = byCommand.get(c.command);
+    return { ...c, verdict: denied === undefined ? "untested" : denied ? "denied" : "allowed" };
+  });
+  const wanted = new Set(candidates.map((c) => c.command));
+  const unexpected = [...byCommand.keys()].filter((k) => !wanted.has(k));
+  return { results, unexpected };
+}
+
+/**
+ * The allow line to add: the first two words with a wildcard tail, as the base settings are
+ * written (`Bash(gh pr create*)`). A command of one or two words gets the exact-or-longer form,
+ * because `Bash(yarn compile *)` would not match a bare `yarn compile`.
+ */
+export function suggestAllow(command: string): string {
+  const words = command.trim().split(/\s+/);
+  const prefix = words.slice(0, 2).join(" ");
+  return words.length > 2 ? `Bash(${prefix} *)` : `Bash(${prefix}*)`;
+}
+
+/**
+ * The first `Bash(...)` rule whose pattern covers the command, by Claude Code's documented
+ * prefix semantics: `x *` and `x:*` match `x` and `x <anything>`, `x*` matches `x<anything>`,
+ * a bare pattern matches exactly. Rules for other tools never match a command.
+ */
+export function matchingRule(command: string, rules: string[]): string | null {
+  const c = command.trim();
+  for (const rule of rules) {
+    const m = /^Bash\((.*)\)$/.exec(rule);
+    if (!m) continue;
+    const pat = m[1] ?? "";
+    if (pat.endsWith(" *") || pat.endsWith(":*")) {
+      const head = pat.slice(0, -2);
+      if (c === head || c.startsWith(`${head} `)) return rule;
+    } else if (pat.endsWith("*")) {
+      if (c.startsWith(pat.slice(0, -1))) return rule;
+    } else if (c === pat) return rule;
+  }
+  return null;
+}

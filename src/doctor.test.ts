@@ -3,14 +3,17 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
+  classify,
   collectCandidates,
   deniedCommandsFromTranscript,
   doctorPrompt,
   EXPANSION_ADVICE,
+  matchingRule,
   rejectReason,
   replayCandidates,
   scanBashCalls,
   stubNames,
+  suggestAllow,
   writeStubs,
 } from "./doctor.ts";
 import { realExec } from "./exec.ts";
@@ -207,5 +210,71 @@ describe("doctorPrompt", () => {
     expect(p).toContain("1. acme lint\n2. yarn test");
     expect(p).toMatch(/exactly as written/);
     expect(p).toMatch(/one Bash call per command/);
+  });
+});
+
+describe("classify", () => {
+  it("allowed, denied, untested, and unexpected calls the model invented", () => {
+    const candidates = [
+      { command: "acme lint", source: "declared" },
+      { command: "yarn test", source: "checks" },
+      { command: "sh tools/validate.sh", source: "declared" },
+    ];
+    const lines = [
+      toolUse("t1", "acme lint"),
+      toolResult("t1", "doctor-stub: acme lint"),
+      toolUse("t2", "yarn test"),
+      toolResult("t2", DENIAL, true),
+      toolUse("t3", "cd tools && sh validate.sh"),
+      toolResult("t3", "no such file", true),
+    ];
+    const r = classify(candidates, lines);
+    expect(r.results).toEqual([
+      { command: "acme lint", source: "declared", verdict: "allowed" },
+      { command: "yarn test", source: "checks", verdict: "denied" },
+      { command: "sh tools/validate.sh", source: "declared", verdict: "untested" },
+    ]);
+    expect(r.unexpected).toEqual(["cd tools && sh validate.sh"]);
+  });
+  it("an ordinary tool error is allowed: the rule let it run", () => {
+    const r = classify(
+      [{ command: "sh tools/x.sh", source: "declared" }],
+      [
+        toolUse("t1", "sh tools/x.sh"),
+        toolResult("t1", "sh: tools/x.sh: No such file or directory", true),
+      ],
+    );
+    expect(r.results[0]?.verdict).toBe("allowed");
+  });
+});
+
+describe("suggestAllow", () => {
+  it("two-word prefix with a wildcard tail; shorter commands get an exact-or-longer rule", () => {
+    expect(suggestAllow("acme list data --app x")).toBe("Bash(acme list *)");
+    expect(suggestAllow("yarn compile")).toBe("Bash(yarn compile*)");
+    expect(suggestAllow("uuidgen")).toBe("Bash(uuidgen*)");
+    expect(suggestAllow("sh tools/validate.sh")).toBe("Bash(sh tools/validate.sh*)");
+  });
+});
+
+describe("matchingRule", () => {
+  const rules = [
+    "Bash(gh pr merge*)",
+    "Bash(git push origin main*)",
+    "Bash(acme use *)",
+    "Bash(npm:*)",
+    "Bash(pwd)",
+    "Read(~/.ssh/**)",
+  ];
+  it("prefix with space, prefix without, colon form, exact", () => {
+    expect(matchingRule("gh pr merge 5", rules)).toBe("Bash(gh pr merge*)");
+    expect(matchingRule("gh pr merged", rules)).toBe("Bash(gh pr merge*)");
+    expect(matchingRule("acme use prod", rules)).toBe("Bash(acme use *)");
+    expect(matchingRule("acme use", rules)).toBe("Bash(acme use *)");
+    expect(matchingRule("acme user", rules)).toBeNull();
+    expect(matchingRule("npm test", rules)).toBe("Bash(npm:*)");
+    expect(matchingRule("pwd", rules)).toBe("Bash(pwd)");
+    expect(matchingRule("pwd -P", rules)).toBeNull();
+    expect(matchingRule("cat ~/.ssh/id", rules)).toBeNull();
   });
 });
