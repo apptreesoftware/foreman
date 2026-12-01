@@ -1107,7 +1107,9 @@ branch.
 - **A builder ends `blocked` with "permission denied" in its notes.** Run `foreman -p <name>
   doctor`: it lists every declared and previously denied command the current settings refuse,
   with the allow line to add. If the command contains `$VAR` or `$(…)`, no allow line helps —
-  `dontAsk` refuses shell expansion; move it into a script under `tools/`.
+  `dontAsk` refuses shell expansion; move it into a script under `tools/`. Denials for `> file`,
+  unquoted globs, `rm` and reads under `~/.claude/` are Claude Code's own checks and are covered by
+  the ground rules; the fix is in the command, not the settings.
 - **Two daemons fighting over a port.** `foreman list` shows each instance's port and whether its
   daemon is running; `foreman status` warns when the port is held by a different process. Pick a
   free port with `foreman add --web-port`, or stop the stale daemon.

@@ -76,6 +76,11 @@ describe("settings/headless.json, the base headless allowlist", () => {
     ])
       expect(deny, rule).toContain(rule);
   });
+  /** Every role writes `.gh-body.md` and must remove it; nothing broader under `rm` is allowed. */
+  it("allows exactly `rm .gh-body.md` and no other rm", () => {
+    expect(allow).toContain("Bash(rm .gh-body.md)");
+    expect(allow.filter((r) => r.startsWith("Bash(rm"))).toEqual(["Bash(rm .gh-body.md)"]);
+  });
   it("never allows raw curl to arbitrary hosts or WebFetch", () => {
     expect(allow.some((r) => r.startsWith("WebFetch"))).toBe(false);
     expect(allow.some((r) => r.startsWith("Bash(curl"))).toBe(false);

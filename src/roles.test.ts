@@ -41,6 +41,20 @@ describe("role prompts", () => {
     expect(groundRules).toContain("Never `cd`");
   });
   /**
+   * Claude Code's own checks under `dontAsk`, which no allow line overrides: a `>` redirect, an
+   * unquoted glob beside a write command, any read under `~/.claude/`, and any `rm` except the
+   * one exact form the base settings allow.
+   */
+  it("names the denials that no allow line can lift", () => {
+    expect(groundRules).toContain("**Never redirect output to a file**");
+    expect(groundRules).toContain("pipe through `tee <file>`");
+    expect(groundRules).toContain("**Quote globs, or list files explicitly**");
+    expect(groundRules).toContain("**Everything under `~/.claude/` is off-limits**");
+    expect(groundRules).toContain(
+      "Remove it afterwards with exactly `rm .gh-body.md`; that exact command is allowed, nothing else under `rm` is.",
+    );
+  });
+  /**
    * `gh pr create` without `--base` opens against the GitHub default branch, which is the wrong
    * branch for a repository whose `targetBranch` is something else.
    */

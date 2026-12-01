@@ -29,6 +29,7 @@
       "Bash(mkdir *)",
       "Bash(cp *)",
       "Bash(mv *)",
+      "Bash(rm .gh-body.md)",
       "Bash(touch *)",
       "Bash(cat *)",
       "Bash(ls *)",
