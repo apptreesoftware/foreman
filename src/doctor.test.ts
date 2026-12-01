@@ -641,7 +641,24 @@ describe("renderReport", () => {
       "mc",
     );
     expect(text).toContain(
-      "already allowed by rule Bash(acme list *) yet denied; check user settings and hooks",
+      "already allowed by rule Bash(acme list *) yet denied: denied although an allow rule matches",
+    );
+    expect(text).not.toContain("check user settings and hooks");
+  });
+  it("names the likely cause of a covered denial, the same reason --unique groups it under", () => {
+    const text = renderReport(
+      report({
+        allow: ["Bash(yarn start:*)", "Bash(rmdir agent-tests:*)"],
+        deny: [],
+        results: [denied("yarn start > out.log 2>&1"), denied("rmdir agent-tests")],
+      }),
+      "mc",
+    );
+    expect(text).toContain(
+      "already allowed by rule Bash(yarn start:*) yet denied: writes a file through a redirect or tee",
+    );
+    expect(text).toContain(
+      "already allowed by rule Bash(rmdir agent-tests:*) yet denied: removes files (rm, rmdir)",
     );
   });
 });
@@ -670,6 +687,7 @@ describe("uniqueRules", () => {
         { rule: "Bash(jq:*)", commands: 1 },
       ],
       deny: [],
+      covered: [],
     });
   });
   it("a part a deny rule matches counts that deny rule, not an allow line", () => {
@@ -685,6 +703,7 @@ describe("uniqueRules", () => {
     expect(u).toEqual({
       allow: [{ rule: "Bash(acme build:*)", commands: 1 }],
       deny: [{ rule: "Bash(acme use *)", commands: 3 }],
+      covered: [],
     });
   });
   it("skips parts an allow rule covers and parts that are not a program", () => {
@@ -697,12 +716,87 @@ describe("uniqueRules", () => {
         ],
       }),
     );
-    expect(u).toEqual({ allow: [{ rule: "Bash(acme build:*)", commands: 2 }], deny: [] });
+    expect(u).toEqual({
+      allow: [{ rule: "Bash(acme build:*)", commands: 2 }],
+      deny: [],
+      covered: [
+        { reason: "denied although an allow rule matches", commands: 1, examples: ["git log"] },
+      ],
+    });
   });
   it("equal counts sort alphabetically; nothing denied is empty", () => {
     const u = uniqueRules(report({ results: [denied("zz top"), denied("aa bottom")] }));
     expect(u.allow.map((x) => x.rule)).toEqual(["Bash(aa bottom:*)", "Bash(zz top:*)"]);
-    expect(uniqueRules(report())).toEqual({ allow: [], deny: [] });
+    expect(uniqueRules(report())).toEqual({ allow: [], deny: [], covered: [] });
+  });
+  it("groups denials every allow rule covers by their likely cause, first match wins", () => {
+    const u = uniqueRules(
+      report({
+        allow: [
+          "Bash(yarn:*)",
+          "Bash(tee:*)",
+          "Bash(grep:*)",
+          "Bash(cp:*)",
+          "Bash(rm:*)",
+          "Bash(rmdir:*)",
+        ],
+        deny: ["Bash(acme use *)"],
+        results: [
+          denied("yarn start > .validation-artifacts/701/connector.log 2>&1"),
+          denied("yarn compile 2>&1 | tee .validation-artifacts/674/00-compile.txt"),
+          denied("yarn lint >> lint.txt"),
+          // a redirect wins over the path and the rm that follow it
+          denied("rm -f /tmp/x > gone.txt"),
+          denied("grep -rl x /Users/coreys/.claude/plugins/cache"),
+          denied("cp -p ~/creds.yaml agent-tests/"),
+          denied("cp '../up/a b' ."),
+          denied("rmdir agent-tests"),
+          denied("yarn build 2>&1"),
+          // quoted `>` and a quoted path are not a redirect or a path
+          denied("grep '>' x.txt"),
+          // a deny-matched part or an uncovered part keeps a command out of this group
+          denied("acme use prod > x.txt"),
+          denied("jq . > x.txt"),
+        ],
+      }),
+    );
+    expect(u.covered).toEqual([
+      {
+        reason: "writes a file through a redirect or tee",
+        commands: 4,
+        examples: [
+          "yarn start > .validation-artifacts/701/connector.log 2>&1",
+          "yarn compile 2>&1 | tee .validation-artifacts/674/00-compile.txt",
+        ],
+      },
+      {
+        reason: "touches a path outside the worktree",
+        commands: 3,
+        examples: [
+          "grep -rl x /Users/coreys/.claude/plugins/cache",
+          "cp -p ~/creds.yaml agent-tests/",
+        ],
+      },
+      {
+        reason: "denied although an allow rule matches",
+        commands: 2,
+        examples: ["yarn build 2>&1", "grep '>' x.txt"],
+      },
+      { reason: "removes files (rm, rmdir)", commands: 1, examples: ["rmdir agent-tests"] },
+    ]);
+    expect(u.deny).toEqual([{ rule: "Bash(acme use *)", commands: 1 }]);
+    expect(u.allow).toEqual([{ rule: "Bash(jq:*)", commands: 1 }]);
+  });
+  it("a fd redirect (2>&1, &>) is not a file write; tee anywhere in the pipeline is", () => {
+    const reasons = (cmds: string[]) =>
+      uniqueRules(report({ allow: ["Bash"], deny: [], results: cmds.map(denied) })).covered.map(
+        (x) => x.reason,
+      );
+    expect(reasons(["yarn x 2>&1"])).toEqual(["denied although an allow rule matches"]);
+    expect(reasons(["yarn x &>out"])).toEqual(["denied although an allow rule matches"]);
+    expect(reasons(["yarn x 2>err.txt"])).toEqual(["writes a file through a redirect or tee"]);
+    expect(reasons(["yarn x | tee -a log"])).toEqual(["writes a file through a redirect or tee"]);
+    expect(reasons(['echo "a > b" x'])).toEqual(["denied although an allow rule matches"]);
   });
 });
 
@@ -763,6 +857,41 @@ describe("renderUnique", () => {
     const label = `"Bash(acme ${"x".repeat(60)}:*)"`;
     expect(text).toContain(`  ${label}    1 command`);
     expect(text).toContain(`  ${'"Bash(jq:*)"'.padEnd(50)}    1 command`);
+  });
+  it("lists covered denials last, by likely cause, with up to two examples each", () => {
+    const text = renderUnique(
+      report({
+        allow: ["Bash(yarn:*)", "Bash(tee:*)", "Bash(grep:*)", "Bash(git *)"],
+        results: [
+          denied("jq -c ."),
+          denied("acme use prod"),
+          denied("yarn start > .validation-artifacts/701/connector.log 2>&1"),
+          denied("yarn compile 2>&1 | tee .validation-artifacts/674/00-compile.txt"),
+          denied("yarn lint > lint.txt"),
+          denied("grep -rl x /Users/coreys/.claude/plugins/cache"),
+        ],
+      }),
+      "mc",
+    );
+    expect(text).toBe(
+      [
+        "doctor: 6 denied, 0 allowed, 0 untested, 0 rejected  (session 7f1c0000, 0.4 min)",
+        "",
+        "add to .foreman/settings.json allow:",
+        '  "Bash(jq:*)"                               1 command',
+        "",
+        "denied by a deny rule (an allow line cannot help):",
+        "  Bash(acme use *)                           1 command",
+        "",
+        "denied although an allow rule matches (Claude Code refuses these on its own):",
+        "  writes a file through a redirect or tee    3 commands",
+        "    e.g. yarn start > .validation-artifacts/701/connector.log 2>&1",
+        "    e.g. yarn compile 2>&1 | tee .validation-artifacts/674/00-compile.txt",
+        "  touches a path outside the worktree        1 command",
+        "    e.g. grep -rl x /Users/coreys/.claude/plugins/cache",
+        "",
+      ].join("\n"),
+    );
   });
   it("a failed run is the could-not-run line alone, without the rejected section", () => {
     expect(

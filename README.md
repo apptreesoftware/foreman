@@ -568,6 +568,9 @@ doctor's stubs are found through `PATH`, and such a command would bypass them.
 `--unique` prints, instead of one entry per command, each allow line the denials need once,
 most-needed first, with how many denied commands it accounts for, then any deny rule that refused
 one (no allow line helps there). `--json` always carries the same list as `unique`.
+A denied command that every allow rule already covers is listed under its own heading with the
+likely cause: a file redirect, a path outside the worktree, or `rm`; Claude Code refuses those
+regardless of the allow list, so the fix is to change the command, not the settings.
 
 ```
 foreman -p mc doctor --unique

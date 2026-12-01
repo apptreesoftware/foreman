@@ -562,6 +562,105 @@ function partVerdicts(command: string, allow: string[], deny: string[]) {
   return { parts, denyRules, uncovered, skipped, allowRule };
 }
 
+/**
+ * A denied command no deny rule matched and every part of which an allow rule covers: Claude
+ * Code refused it on its own. True only where `adviceFor` would otherwise have nothing to add, so
+ * the per-command report and `--unique` sort the same commands here.
+ */
+function isCovered(v: ReturnType<typeof partVerdicts>): boolean {
+  return (
+    v.denyRules.length === 0 && v.uncovered.length === 0 && v.skipped === 0 && v.allowRule !== null
+  );
+}
+
+export const COVERED_REASONS = {
+  redirect: "writes a file through a redirect or tee",
+  outside: "touches a path outside the worktree",
+  remove: "removes files (rm, rmdir)",
+  unknown: "denied although an allow rule matches",
+} as const;
+const COVERED_ORDER: string[] = Object.values(COVERED_REASONS);
+
+/**
+ * A `>` or `>>` outside quotes that sends output to a file: not a descriptor duplication
+ * (`2>&1`, `>&2`) and not `&>`. A heredoc's body (after its first newline) is text, not syntax.
+ */
+function hasFileRedirect(command: string): boolean {
+  let quote: "'" | '"' | null = null;
+  let heredoc = false;
+  for (let i = 0; i < command.length; i++) {
+    const ch = command[i] ?? "";
+    if (quote !== null) {
+      if (ch === "\\" && quote === '"') i++;
+      else if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === "\\") {
+      i++;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      continue;
+    }
+    if (ch === "<" && command[i + 1] === "<") heredoc = true;
+    if (ch === "\n" && heredoc) return false;
+    if (ch !== ">") continue;
+    if (command[i - 1] === "&") continue;
+    if (command[i + 1] === ">") i++;
+    if (command[i + 1] === "&") continue;
+    return true;
+  }
+  return false;
+}
+
+/** The words of one simple command, split on whitespace outside quotes, quotes removed. */
+function shellWords(part: string): string[] {
+  const words: string[] = [];
+  let cur: string | null = null;
+  let quote: "'" | '"' | null = null;
+  for (let i = 0; i < part.length; i++) {
+    const ch = part[i] ?? "";
+    if (quote !== null) {
+      if (ch === quote) quote = null;
+      else cur = (cur ?? "") + ch;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      cur ??= "";
+      continue;
+    }
+    if (/\s/.test(ch)) {
+      if (cur !== null) words.push(cur);
+      cur = null;
+      continue;
+    }
+    cur = (cur ?? "") + ch;
+  }
+  if (cur !== null) words.push(cur);
+  return words;
+}
+
+const isOutsidePath = (word: string) =>
+  word !== "/dev/null" && (word.startsWith("/") || word.startsWith("~") || word.startsWith(".."));
+
+/**
+ * The likely reason Claude Code refused a command every allow rule covers, first match wins: a
+ * file redirect or `tee`, a path outside the worktree, `rm`/`rmdir`, else unknown. Read from the
+ * denials seen in practice, not from Claude Code's documentation.
+ */
+export function coveredReason(command: string): string {
+  const parts = commandParts(command);
+  const program = (part: string) => programWords(part)[0] ?? "";
+  if (hasFileRedirect(command) || parts.some((p) => program(p) === "tee"))
+    return COVERED_REASONS.redirect;
+  if (parts.some((p) => shellWords(p).some(isOutsidePath))) return COVERED_REASONS.outside;
+  if (parts.some((p) => program(p) === "rm" || program(p) === "rmdir"))
+    return COVERED_REASONS.remove;
+  return COVERED_REASONS.unknown;
+}
+
 function adviceFor(command: string, allow: string[], deny: string[]): string[] {
   const { parts, denyRules, uncovered, skipped, allowRule } = partVerdicts(command, allow, deny);
   const lines = denyRules.map(
@@ -572,7 +671,7 @@ function adviceFor(command: string, allow: string[], deny: string[]): string[] {
     const first = programWords(parts[0] ?? "")[0] ?? "";
     lines.push(PROGRAM_NAME.test(first) ? addAllow(`Bash(${first}:*)`) : NO_ALLOW_LINE_ADVICE);
   } else if (lines.length === 0 && allowRule !== null)
-    lines.push(`already allowed by rule ${allowRule} yet denied; check user settings and hooks`);
+    lines.push(`already allowed by rule ${allowRule} yet denied: ${coveredReason(command)}`);
   return lines;
 }
 
@@ -581,9 +680,18 @@ export interface UniqueRule {
   /** How many distinct denied commands need this rule (or were refused by it). */
   commands: number;
 }
+export interface CoveredGroup {
+  /** One of `COVERED_REASONS`, from `coveredReason`. */
+  reason: string;
+  commands: number;
+  /** Up to two of its commands, one line each, in report order. */
+  examples: string[];
+}
 export interface UniqueRules {
   allow: UniqueRule[];
   deny: UniqueRule[];
+  /** Denied commands every allow rule already covers, grouped by likely cause. */
+  covered: CoveredGroup[];
 }
 
 /**
@@ -598,17 +706,28 @@ export function uniqueRules(r: DoctorReport): UniqueRules {
   const bump = (m: Map<string, number>, rules: Iterable<string>) => {
     for (const rule of new Set(rules)) m.set(rule, (m.get(rule) ?? 0) + 1);
   };
+  const covered = new Map<string, CoveredGroup>();
   for (const x of r.results) {
     if (x.verdict !== "denied") continue;
     const v = partVerdicts(x.command, r.allow, r.deny);
     bump(deny, v.denyRules);
     bump(allow, v.uncovered.map(suggestAllow));
+    if (!isCovered(v)) continue;
+    const reason = coveredReason(x.command);
+    const g = covered.get(reason) ?? { reason, commands: 0, examples: [] };
+    g.commands++;
+    if (g.examples.length < 2) g.examples.push(oneLine(x.command));
+    covered.set(reason, g);
   }
   const sorted = (m: Map<string, number>) =>
     [...m]
       .map(([rule, commands]) => ({ rule, commands }))
       .sort((a, b) => b.commands - a.commands || (a.rule < b.rule ? -1 : a.rule > b.rule ? 1 : 0));
-  return { allow: sorted(allow), deny: sorted(deny) };
+  const byCause = [...covered.values()].sort(
+    (a, b) =>
+      b.commands - a.commands || COVERED_ORDER.indexOf(a.reason) - COVERED_ORDER.indexOf(b.reason),
+  );
+  return { allow: sorted(allow), deny: sorted(deny), covered: byCause };
 }
 
 const DISPLAY_WIDTH = 110;
@@ -670,9 +789,10 @@ export function renderReport(r: DoctorReport, instance: string): string {
 const LABEL_CAP = 50;
 
 /**
- * `doctor --unique`: the summary line, then each distinct allow line the denials need and each
- * deny rule that refused one, with how many commands it accounts for, counts right-aligned in
- * one column across both groups. The label column is at most 50 wide; a longer label overflows
+ * `doctor --unique`: the summary line, then each distinct allow line the denials need, each
+ * deny rule that refused one, and each likely cause of a denial an allow rule already covers
+ * (with up to two examples), with how many commands it accounts for, counts right-aligned in
+ * one column across all three groups. The label column is at most 50 wide; a longer label overflows
  * rather than being cut. A failed run is the could-not-run line alone.
  */
 export function renderUnique(r: DoctorReport, instance: string): string {
@@ -681,6 +801,7 @@ export function renderUnique(r: DoctorReport, instance: string): string {
   const rows = [
     ...u.allow.map((x) => ({ label: `"${x.rule}"`, n: x.commands })),
     ...u.deny.map((x) => ({ label: x.rule, n: x.commands })),
+    ...u.covered.map((x) => ({ label: x.reason, n: x.commands })),
   ];
   const labelWidth = Math.min(LABEL_CAP, Math.max(0, ...rows.map((x) => x.label.length)));
   const countWidth = Math.max(0, ...rows.map((x) => String(x.n).length));
@@ -698,6 +819,15 @@ export function renderUnique(r: DoctorReport, instance: string): string {
       "",
       "denied by a deny rule (an allow line cannot help):",
       ...u.deny.map((x) => row(x.rule, x.commands)),
+    );
+  if (u.covered.length > 0)
+    lines.push(
+      "",
+      "denied although an allow rule matches (Claude Code refuses these on its own):",
+      ...u.covered.flatMap((x) => [
+        row(x.reason, x.commands),
+        ...x.examples.map((e) => `    e.g. ${e}`),
+      ]),
     );
   return `${lines.join("\n")}\n`;
 }
