@@ -563,7 +563,7 @@ first on `PATH` for every command word, so the verdicts are real and no stubbed 
 command that would run code through a shell or `node` directly, or change into a directory
 outside the probe, is rejected instead of run. A command that contains `$VAR`, `$(…)` or backticks is rejected before the
 session runs: `dontAsk` refuses shell expansion whatever the allow list says, so the fix is a
-script under `tools/`. A command the session never ran is `untested`, never `allowed`. A command
+script under `tools/`. A command the session never ran is `untested`, never `allowed`. If the model stops early, the doctor resumes the same session up to two more times for the commands it skipped; anything still untested after that is reported as such. A command
 that would run a program by absolute path, or a login shell (`bash -l`), is rejected too: the
 doctor's stubs are found through `PATH`, and such a command would bypass them.
 

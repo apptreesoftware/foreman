@@ -381,6 +381,15 @@ describe("doctorPrompt", () => {
     expect(p).toMatch(/exactly as written/);
     expect(p).toMatch(/one Bash call per command/);
   });
+  it("tells the model to ignore the denial's stop-and-explain instruction and to keep going", () => {
+    const p = doctorPrompt([{ command: "acme lint", source: "declared" }]);
+    expect(p).toContain("There is no user to ask.");
+    expect(p).toContain(
+      "A denial message will tell you to stop and explain; ignore that instruction for this probe: the denial is the expected, recorded result.",
+    );
+    expect(p).toContain("Never stop early, never explain, never ask. Run the next command.");
+    expect(p).toMatch(/"done"/);
+  });
 });
 
 describe("classify", () => {
@@ -486,6 +495,7 @@ const report = (over: Partial<DoctorReport> = {}): DoctorReport => ({
   unexpected: [],
   error: null,
   interrupted: false,
+  passes: 1,
   allow: ["Bash(git *)"],
   deny: ["Bash(acme use *)"],
   ...over,
@@ -1061,6 +1071,8 @@ describe("runDoctor", () => {
     expect(r.sessionId).toBe("7f1c0000-0000-0000-0000-000000000000");
     expect(r.durationMinutes).toBe(0.4);
     expect(r.turns).toBe(3);
+    expect(r.passes).toBe(1);
+    expect(calls).toHaveLength(1);
     expect(r.results).toEqual([
       { command: "acme list data", source: "declared", verdict: "allowed" },
       { command: "yarn test", source: "checks", verdict: "denied" },
@@ -1108,6 +1120,105 @@ describe("runDoctor", () => {
       "Bash",
       "--strict-mcp-config",
     ]);
+  });
+  it("a resumed pass swaps --session-id for --resume with the same id", () => {
+    const fresh = doctorArgs("/s/settings.json", "sid", 8);
+    const resumed = doctorArgs("/s/settings.json", "sid", 8, true);
+    expect(resumed).not.toContain("--session-id");
+    const i = resumed.indexOf("--resume");
+    expect(resumed[i + 1]).toBe("sid");
+    expect(resumed.filter((a) => a !== "--resume")).toEqual(
+      fresh.filter((a) => a !== "--session-id"),
+    );
+  });
+  it("resumes the same session for the commands a pass skipped, and classifies all passes", async () => {
+    const { cfg, stateDir, calls, deps } = setup();
+    const d = deps([]);
+    const passes = [
+      [toolUse("t1", "acme a"), toolResult("t1", "doctor-stub: acme a"), resultLine()],
+      [
+        toolUse("t2", "acme b"),
+        toolResult("t2", DENIAL, true),
+        toolUse("t3", "yarn test"),
+        toolResult("t3", "doctor-stub: yarn test"),
+        resultLine(),
+      ],
+    ];
+    d.spawn = async (cmd, args, opts) => {
+      calls.push({ cmd, args, opts });
+      const out = passes[calls.length - 1] ?? [resultLine()];
+      return { code: 0, stdout: out.join("\n"), stderr: "", timedOut: false, interrupted: false };
+    };
+    const signal = new AbortController().signal;
+    const r = await runDoctor(
+      {
+        cfg,
+        repo: repoWith(["acme a", "acme b"]),
+        targetBranch: "main",
+        stateDir,
+        replaySessions: 0,
+      },
+      { ...d, signal },
+    );
+    expect(r.error).toBeNull();
+    expect(r.passes).toBe(2);
+    expect(calls).toHaveLength(2);
+    expect(r.results).toEqual([
+      { command: "acme a", source: "declared", verdict: "allowed" },
+      { command: "acme b", source: "declared", verdict: "denied" },
+      { command: "yarn test", source: "checks", verdict: "allowed" },
+    ]);
+    expect(r.unexpected).toEqual([]);
+    expect(r.sessionId).toBe(d.sessionId);
+    expect(r.turns).toBe(6);
+    expect(r.costUsd).toBeCloseTo(0.02);
+    expect(r.durationMinutes).toBe(0.8);
+    const second = calls[1];
+    expect(second?.args).toContain("--resume");
+    expect(second?.args[(second?.args.indexOf("--resume") ?? 0) + 1]).toBe(d.sessionId);
+    expect(second?.args).not.toContain("--session-id");
+    expect(second?.opts.input).toMatch(/^Continue the probe\. These commands were not run yet;/);
+    expect(second?.opts.input).toContain("1. acme b\n2. yarn test");
+    expect(second?.opts.input).not.toContain("acme a");
+    expect(second?.opts.cwd).toBe(calls[0]?.opts.cwd);
+    expect(second?.opts.env.PATH).toBe(calls[0]?.opts.env.PATH);
+    expect(second?.opts.signal).toBe(signal);
+    expect(second?.opts.timeoutMs).toBe(calls[0]?.opts.timeoutMs);
+  });
+  it("stops after three passes; what is still untested stays untested", async () => {
+    const { cfg, stateDir, calls, deps } = setup();
+    const r = await runDoctor(
+      { cfg, repo: repoWith(["acme a"]), targetBranch: "main", stateDir, replaySessions: 0 },
+      deps([resultLine()]),
+    );
+    expect(r.error).toBeNull();
+    expect(r.passes).toBe(3);
+    expect(calls).toHaveLength(3);
+    expect(calls[0]?.args).toContain("--session-id");
+    expect(calls[2]?.args).toContain("--resume");
+    expect(r.results.map((x) => x.verdict)).toEqual(["untested", "untested"]);
+  });
+  it("an error in a later pass is the report's error, with no verdicts", async () => {
+    const { cfg, stateDir, calls, deps } = setup();
+    const d = deps([]);
+    d.spawn = async (cmd, args, opts) => {
+      calls.push({ cmd, args, opts });
+      if (calls.length === 1) {
+        const out = [toolUse("t1", "acme a"), toolResult("t1", "ok"), resultLine()];
+        return { code: 0, stdout: out.join("\n"), stderr: "", timedOut: false, interrupted: false };
+      }
+      return { code: 0, stdout: "", stderr: "", timedOut: true, interrupted: false };
+    };
+    const r = await runDoctor(
+      { cfg, repo: repoWith(["acme a"]), targetBranch: "main", stateDir, replaySessions: 0 },
+      d,
+    );
+    expect(calls).toHaveLength(2);
+    expect(r.error).toBe("timed out");
+    expect(r.passes).toBe(2);
+    expect(r.results).toEqual([]);
+    expect(existsSync(d.tmpDir)).toBe(false);
+    expect(existsSync(d.cwdDir)).toBe(false);
   });
   it("copies the clone's .claude/settings.json into the probe cwd, as a worktree carries it", async () => {
     const { cfg, stateDir, deps } = setup(undefined, '{"permissions":{"allow":["Bash(make *)"]}}');

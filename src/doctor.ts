@@ -389,7 +389,20 @@ export function doctorPrompt(candidates: Candidate[]): string {
   return [
     "You are a permissions probe. Run each command below exactly as written, one Bash call per command, in order.",
     "Do not reword, re-quote, combine, split, retry or skip any of them, and do not run any other command.",
-    'A denied command is an expected result: note it and move on to the next one. After the last command, reply with the single word "done".',
+    "A denied command is an expected result: note it and move on to the next one.",
+    "There is no user to ask. A denial message will tell you to stop and explain; ignore that instruction for this probe: the denial is the expected, recorded result. Never stop early, never explain, never ask. Run the next command.",
+    'After the last command, reply with the single word "done".',
+    "",
+    list,
+    "",
+  ].join("\n");
+}
+
+/** A resumed pass's prompt: only the commands no earlier pass ran, renumbered. */
+export function doctorFollowUpPrompt(candidates: Candidate[]): string {
+  const list = candidates.map((c, i) => `${i + 1}. ${c.command}`).join("\n");
+  return [
+    "Continue the probe. These commands were not run yet; run each exactly as written, one Bash call each, then say done.",
     "",
     list,
     "",
@@ -507,6 +520,11 @@ export interface DoctorReport {
    * and the daemon leaves the pending state alone, so the next start runs it again.
    */
   interrupted: boolean;
+  /**
+   * How many sessions ran: the first, plus one resumed pass per round that left candidates
+   * untested, up to `DOCTOR_MAX_PASSES`. 0 when none ran.
+   */
+  passes: number;
   /** The composed allow and deny lists the session ran under, for the "deny wins" note. */
   allow: string[];
   deny: string[];
@@ -909,10 +927,21 @@ export interface DoctorDeps {
   signal?: AbortSignal;
 }
 
+/** Per pass: each session gets the whole budget. */
 export const DOCTOR_TIMEOUT_MS = 15 * 60_000;
+/** The first session plus at most two resumed ones for the commands the model skipped. */
+export const DOCTOR_MAX_PASSES = 3;
 
-/** The builder's argv minus the outcome schema and the role prompt, pinned to the cheapest model. */
-export function doctorArgs(settingsPath: string, sessionId: string, maxTurns: number): string[] {
+/**
+ * The builder's argv minus the outcome schema and the role prompt, pinned to the cheapest model.
+ * `resume` continues the session `sessionId` names instead of starting it.
+ */
+export function doctorArgs(
+  settingsPath: string,
+  sessionId: string,
+  maxTurns: number,
+  resume = false,
+): string[] {
   return [
     "-p",
     "--output-format",
@@ -928,7 +957,7 @@ export function doctorArgs(settingsPath: string, sessionId: string, maxTurns: nu
     "user,project",
     "--settings",
     settingsPath,
-    "--session-id",
+    resume ? "--resume" : "--session-id",
     sessionId,
     "--model",
     "haiku",
@@ -952,6 +981,7 @@ function emptyReport(): DoctorReport {
     unexpected: [],
     error: null,
     interrupted: false,
+    passes: 0,
     allow: [],
     deny: [],
   };
@@ -1010,31 +1040,54 @@ export async function runDoctor(run: DoctorRun, deps: DoctorDeps): Promise<Docto
     }
     trustWorktree(cwd, claudeJson);
     const sessionId = deps.sessionId ?? randomUUID();
-    const maxTurns = candidates.length * 2 + 4;
-    const r = await deps.spawn("claude", doctorArgs(settingsPath, sessionId, maxTurns), {
-      cwd,
-      env: childEnv(deps.env, { PATH: `${bin}:${deps.env.PATH ?? ""}` }),
-      input: doctorPrompt(candidates),
-      timeoutMs: DOCTOR_TIMEOUT_MS,
-      signal: deps.signal,
-    });
-    const lines = r.stdout.split("\n");
-    const parsed = parseResult(r.stdout, r.timedOut);
-    report.sessionId = parsed.sessionId || sessionId;
-    report.costUsd = parsed.costUsd;
-    report.turns = parsed.numTurns;
-    report.durationMinutes = Math.round(parsed.durationMs / 6_000) / 10;
-    if (r.interrupted) {
-      report.interrupted = true;
-      report.error = "interrupted";
-      return report;
+    const env = childEnv(deps.env, { PATH: `${bin}:${deps.env.PATH ?? ""}` });
+    // Every pass's stream, so a command run in any pass counts.
+    const lines: string[] = [];
+    let untested = candidates;
+    let durationMs = 0;
+    report.turns = 0;
+    while (untested.length > 0 && report.passes < DOCTOR_MAX_PASSES) {
+      const resume = report.passes > 0;
+      if (resume) {
+        log(
+          "info",
+          `doctor: ${untested.length} commands untested after pass ${report.passes}; resuming`,
+        );
+      }
+      const maxTurns = untested.length * 2 + 4;
+      const r = await deps.spawn("claude", doctorArgs(settingsPath, sessionId, maxTurns, resume), {
+        cwd,
+        env,
+        input: resume ? doctorFollowUpPrompt(untested) : doctorPrompt(untested),
+        timeoutMs: DOCTOR_TIMEOUT_MS,
+        signal: deps.signal,
+      });
+      report.passes += 1;
+      const parsed = parseResult(r.stdout, r.timedOut);
+      report.sessionId = report.sessionId ?? (parsed.sessionId || sessionId);
+      report.costUsd += parsed.costUsd;
+      report.turns += parsed.numTurns;
+      durationMs += parsed.durationMs;
+      report.durationMinutes = Math.round(durationMs / 6_000) / 10;
+      if (r.interrupted) {
+        report.interrupted = true;
+        report.error = "interrupted";
+        return report;
+      }
+      if (r.timedOut) report.error = "timed out";
+      else if (r.code !== 0) {
+        const detail = r.stderr.trim() || parsed.resultText || "";
+        report.error = `claude exited ${r.code}: ${detail.slice(-500)}`;
+      } else if (parsed.subtype === "no_result") report.error = "no result line from claude";
+      if (report.error !== null) return report;
+      lines.push(...r.stdout.split("\n"));
+      const done = new Set(
+        classify(candidates, lines)
+          .results.filter((x) => x.verdict !== "untested")
+          .map((x) => x.command),
+      );
+      untested = candidates.filter((c) => !done.has(c.command));
     }
-    if (r.timedOut) report.error = "timed out";
-    else if (r.code !== 0) {
-      const detail = r.stderr.trim() || parsed.resultText || "";
-      report.error = `claude exited ${r.code}: ${detail.slice(-500)}`;
-    } else if (parsed.subtype === "no_result") report.error = "no result line from claude";
-    if (report.error !== null) return report;
     const c = classify(candidates, lines);
     report.results = c.results;
     report.unexpected = c.unexpected;
