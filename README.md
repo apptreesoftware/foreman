@@ -461,7 +461,7 @@ Every key is optional; the file may be `{}`. These are the defaults:
 | `limits.attempts` | 3 | Dispatch attempts for one session before the issue is `blocked`. |
 | `models` | opus, sonnet, haiku, fable | The page's model buttons, the `model:<name>` labels `init` creates, and the names `foreman model` accepts. |
 | `targetBranch` | absent: the GitHub default branch | The branch the foreman builds into. Worktrees start from it, PRs target it, and PRs aimed anywhere else are ignored. See [Building on a branch other than the default](#building-on-a-branch-other-than-the-default). |
-| `doctor.commands` | `[]` | Commands the roles are expected to run, tested by `foreman doctor` against the composed permissions. `setup` and `checks` are always tested. |
+| `doctor.commands` | `[]` | Commands the roles are expected to run, tested by `foreman doctor` against the composed permissions. `checks` are always tested. |
 | `doctor.replaySessions` | 20 | How many recent sessions' transcripts the doctor mines for commands that were denied; 0 disables it. |
 
 A strict schema: an unknown key is an error, not a warning. The daemon refuses to start on a bad
@@ -551,9 +551,10 @@ rejected
     shell expansion is refused in dontAsk mode; move it under tools/ and declare `sh tools/<script>`
 ```
 
-What it tests: every entry of `doctor.commands` in `config.json`, plus `setup` and `checks`,
-plus every command a past session was denied (read from the last `doctor.replaySessions`
-sessions' Claude Code transcripts; `--replay 0` skips that). It runs one short `claude -p`
+What it tests: every entry of `doctor.commands` in `config.json`, plus `checks`, plus every
+command a past session was denied (read from the last `doctor.replaySessions` sessions' Claude
+Code transcripts; `--replay 0` skips that). `setup` is not tested: the foreman runs it itself,
+never a session. It runs one short `claude -p`
 session with exactly the settings a builder gets, in an empty directory, with a stub executable
 first on `PATH` for every command word, so the verdicts are real and nothing publishes,
 installs or pushes. A command that contains `$VAR`, `$(…)` or backticks is rejected before the
@@ -567,7 +568,7 @@ itself could not run. `--json` prints the structured report. The probe loads the
 repository's `.claude/settings.json` like a builder does, and no MCP servers.
 
 The daemon runs the same probe in the background at start and whenever `.foreman/settings.json`,
-`doctor`, `setup` or `checks` change in the clone, and shows the result as one line in `status`
+`doctor` or `checks` change in the clone, and shows the result as one line in `status`
 and `next` and a banner on the page. It never gates a claim. The run is logged to `sessions.log`
 as role `doctor` and counts against the daily cap. The result survives a restart; a run cut short
 by a stop is retried. While a run is in flight and the inputs change again, the earlier result is

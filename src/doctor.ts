@@ -29,7 +29,7 @@ import type { DoctorStateSchema } from "./state-file.ts";
 /** One command the doctor will try, and where it came from. */
 export interface Candidate {
   command: string;
-  /** `declared`, `setup`, `checks`, or `replay <session8> #<issue>`. */
+  /** `declared`, `checks`, or `replay <session8> #<issue>`. */
   source: string;
 }
 export interface Rejected extends Candidate {
@@ -73,8 +73,9 @@ export function rejectReason(command: string): string | null {
 }
 
 /**
- * Declared first, then `setup`, then `checks`, then replayed denials. Exact duplicates keep
- * their first source. Rejected candidates are kept apart so the report can say why.
+ * Declared first, then `checks`, then replayed denials. Exact duplicates keep their first source.
+ * Rejected candidates are kept apart so the report can say why. `setup` is not a candidate: the
+ * foreman runs it itself through `sh -c`, never a session, so no permission rule applies to it.
  */
 export function collectCandidates(
   repo: RepoConfig,
@@ -82,7 +83,6 @@ export function collectCandidates(
 ): { candidates: Candidate[]; rejected: Rejected[] } {
   const raw: Candidate[] = [
     ...repo.doctor.commands.map((command) => ({ command, source: "declared" })),
-    ...(repo.setup === null ? [] : [{ command: repo.setup, source: "setup" }]),
     ...repo.checks.map((command) => ({ command, source: "checks" })),
     ...replay,
   ];
@@ -100,8 +100,15 @@ export function collectCandidates(
   return { candidates, rejected };
 }
 
-/** What Claude Code puts in a `tool_result` when a dontAsk permission rule refused a Bash call. */
-export const DENIAL_PREFIX = "Permission to use Bash has been denied";
+/**
+ * A refused Bash call's `tool_result` starts with the prefix and contains the marker. A deny rule
+ * reads `Permission to use Bash with command <c> has been denied.`; no matching allow rule under
+ * dontAsk reads `Permission to use Bash has been denied because … don't ask mode`.
+ */
+export const DENIAL_PREFIX = "Permission to use Bash";
+export const DENIAL_MARKER = "has been denied";
+/** A transcript `user` line's top-level marker for a result a permission rule refused. */
+const RULE_DENIAL_KIND = "permission-rule";
 /** The `role` a doctor session is logged under in `sessions.log`. */
 export const DOCTOR_ROLE = "doctor";
 
@@ -119,26 +126,29 @@ interface Block {
   content?: unknown;
 }
 
+const isDenialText = (t: unknown): boolean =>
+  typeof t === "string" && t.startsWith(DENIAL_PREFIX) && t.includes(DENIAL_MARKER);
+
 function isDenial(content: unknown): boolean {
-  if (typeof content === "string") return content.startsWith(DENIAL_PREFIX);
+  if (typeof content === "string") return isDenialText(content);
   if (!Array.isArray(content)) return false;
-  return content.some((p: unknown) => {
-    const text = p && typeof p === "object" ? (p as { text?: unknown }).text : undefined;
-    return typeof text === "string" && text.startsWith(DENIAL_PREFIX);
-  });
+  return content.some((p: unknown) =>
+    isDenialText(p && typeof p === "object" ? (p as { text?: unknown }).text : undefined),
+  );
 }
 
 /**
  * Every Bash `tool_use` that got a `tool_result`, in call order, from transcript or stream-json
  * lines (the two share this shape). A call with no result — the session was killed first — is
- * left out, so a caller never mistakes it for an allowed one.
+ * left out, so a caller never mistakes it for an allowed one. A transcript line carrying
+ * `toolDenialKind: "permission-rule"` is a denial whatever its text says.
  */
 export function scanBashCalls(lines: string[]): BashCall[] {
   const calls = new Map<string, { command: string; denied: boolean; resolved: boolean }>();
   const order: string[] = [];
   for (const line of lines) {
     if (!line.trim()) continue;
-    let j: { type?: unknown; message?: { content?: unknown } };
+    let j: { type?: unknown; toolDenialKind?: unknown; message?: { content?: unknown } };
     try {
       j = JSON.parse(line) as typeof j;
     } catch {
@@ -162,7 +172,7 @@ export function scanBashCalls(lines: string[]): BashCall[] {
         const c = calls.get(b.tool_use_id);
         if (c) {
           c.resolved = true;
-          c.denied = isDenial(b.content);
+          c.denied = j.toolDenialKind === RULE_DENIAL_KIND || isDenial(b.content);
         }
       }
     }
@@ -215,18 +225,71 @@ export function replayCandidates(
  */
 export const NEVER_STUBBED = new Set(["sh", "bash", "zsh", "node", "claude"]);
 
-/**
- * Where one simple command ends and the next begins: `&&`, `||`, `;`, `|`, `&`, newline and the
- * grouping characters. An `&` inside a redirect (`2>&1`, `<&0`, `&>`) is not a separator.
- */
-const SEPARATORS = /&&|\|\||;|\||(?<![<>])&(?!>)|\n|[(){}]/;
+const GROUPING = new Set(["\n", ";", "(", ")", "{", "}"]);
 
-/** Each simple command of a line, trimmed, as written (assignments and wrappers kept). */
+/**
+ * Each simple command of a line, trimmed, as written (assignments and wrappers kept). A small
+ * scanner, not a shell parser: it tracks single quotes, double quotes and backslash escapes, and
+ * splits only outside them, on `&&`, `||`, `;`, `|`, `&`, newline and the grouping characters.
+ * An `&` inside a redirect (`2>&1`, `<&0`, `&>`) is not a separator. A command with a heredoc
+ * (`<<` outside quotes) is one part: its body is text, not commands.
+ */
 export function commandParts(command: string): string[] {
-  return command
-    .split(SEPARATORS)
-    .map((p) => p.trim())
-    .filter((p) => p !== "");
+  const parts: string[] = [];
+  let cur = "";
+  let quote: "'" | '"' | null = null;
+  let heredoc = false;
+  const cut = () => {
+    if (cur.trim() !== "") parts.push(cur.trim());
+    cur = "";
+  };
+  for (let i = 0; i < command.length; i++) {
+    const ch = command[i] ?? "";
+    const next = command[i + 1] ?? "";
+    if (quote === "'") {
+      cur += ch;
+      if (ch === "'") quote = null;
+      continue;
+    }
+    if (ch === "\\") {
+      // An escape: the next character is literal, in or out of double quotes.
+      cur += ch + next;
+      i++;
+      continue;
+    }
+    if (quote === '"') {
+      cur += ch;
+      if (ch === '"') quote = null;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      cur += ch;
+      continue;
+    }
+    if (ch === "<" && next === "<") heredoc = true;
+    if ((ch === "&" && next === "&") || (ch === "|" && next === "|")) {
+      cut();
+      i++;
+      continue;
+    }
+    if (ch === "|" || GROUPING.has(ch)) {
+      cut();
+      continue;
+    }
+    const prev = command[i - 1] ?? "";
+    if (ch === "&" && prev !== "<" && prev !== ">" && next !== ">") {
+      cut();
+      continue;
+    }
+    cur += ch;
+  }
+  cut();
+  if (heredoc) {
+    const whole = command.trim();
+    return whole === "" ? [] : [whole];
+  }
+  return parts;
 }
 
 const WRAPPERS = new Set(["time", "command", "exec", "nohup", "env"]);
@@ -370,6 +433,8 @@ export interface DoctorReport {
   sessionId: string | null;
   durationMinutes: number;
   costUsd: number;
+  /** The probe session's turn count, for `sessions.log`; absent or 0 when none ran. */
+  turns?: number;
   results: CandidateResult[];
   rejected: Rejected[];
   unexpected: string[];
@@ -402,29 +467,48 @@ const hint = (instance: string) => `(run: foreman -p ${instance} doctor)`;
  * Code checks each simple command of a compound line on its own, so the advice is per part: a
  * deny rule on any part is named, and every part no allow rule covers gets its own allow line.
  */
+export const NO_ALLOW_LINE_ADVICE =
+  "no allow line can cover this command; simplify it or move it under tools/";
+
+const addAllow = (rule: string) => `add to .foreman/settings.json allow:  "${rule}"`;
+
 function adviceFor(command: string, allow: string[], deny: string[]): string[] {
   const lines: string[] = [];
   const uncovered: string[] = [];
+  let skipped = 0;
   let allowRule: string | null = null;
-  for (const part of commandParts(command)) {
+  const parts = commandParts(command);
+  for (const part of parts) {
     const denyRule = matchingRule(part, deny);
     if (denyRule) {
       lines.push(`denied by rule ${denyRule}; a deny rule wins, an allow line cannot help`);
       continue;
     }
     const rule = matchingRule(part, allow);
-    if (rule === null) uncovered.push(part);
-    else allowRule ??= rule;
+    if (rule !== null) allowRule ??= rule;
+    // `[ -f x ]`, `. ./env.sh`, a quoted word: shell syntax, not a program an allow line names.
+    else if (PROGRAM_NAME.test(programWords(part)[0] ?? "")) uncovered.push(part);
+    else skipped++;
   }
-  for (const part of uncovered)
-    lines.push(`add to .foreman/settings.json allow:  "${suggestAllow(part)}"`);
-  if (lines.length === 0 && allowRule !== null)
+  for (const part of uncovered) lines.push(addAllow(suggestAllow(part)));
+  if (lines.length === 0 && skipped > 0) {
+    const first = programWords(parts[0] ?? "")[0] ?? "";
+    lines.push(PROGRAM_NAME.test(first) ? addAllow(`Bash(${first}:*)`) : NO_ALLOW_LINE_ADVICE);
+  } else if (lines.length === 0 && allowRule !== null)
     lines.push(`already allowed by rule ${allowRule} yet denied; check user settings and hooks`);
   return lines;
 }
 
+const DISPLAY_WIDTH = 110;
+
+/** A command as one report line: newlines as `⏎`, whitespace collapsed, cut at 110 with `…`. */
+function oneLine(command: string): string {
+  const flat = command.trim().replace(/\n/g, "⏎").replace(/\s+/g, " ");
+  return flat.length > DISPLAY_WIDTH ? `${flat.slice(0, DISPLAY_WIDTH - 1)}…` : flat;
+}
+
 const rejectedRows = (rejected: Rejected[]) =>
-  rejected.flatMap((x) => [`  ${x.command}    ${x.source}`, `    ${x.reason}`]);
+  rejected.flatMap((x) => [`  ${oneLine(x.command)}    ${x.source}`, `    ${x.reason}`]);
 
 export function renderReport(r: DoctorReport, instance: string): string {
   if (r.error !== null) {
@@ -448,7 +532,7 @@ export function renderReport(r: DoctorReport, instance: string): string {
     r.results
       .filter((x) => x.verdict === "denied")
       .flatMap((x) => [
-        `  ${x.command}    ${x.source}`,
+        `  ${oneLine(x.command)}    ${x.source}`,
         ...adviceFor(x.command, r.allow, r.deny).map((a) => `    ${a}`),
       ]),
   );
@@ -456,12 +540,12 @@ export function renderReport(r: DoctorReport, instance: string): string {
     "untested",
     r.results
       .filter((x) => x.verdict === "untested")
-      .map((x) => `  ${x.command}    ${x.source}   (session never ran it)`),
+      .map((x) => `  ${oneLine(x.command)}    ${x.source}   (session never ran it)`),
   );
   section("rejected", rejectedRows(r.rejected));
   section(
     "unexpected",
-    r.unexpected.map((c) => `  ${c}`),
+    r.unexpected.map((c) => `  ${oneLine(c)}`),
   );
   return `${lines.join("\n")}\n`;
 }
@@ -475,7 +559,8 @@ export function exitCodeFor(r: DoctorReport): 0 | 1 | 2 {
 
 /**
  * What a doctor run depends on: the clone's `.foreman/settings.json` text (null when absent), the
- * base headless settings it is composed onto, and the config keys that feed the candidate list.
+ * base headless settings it is composed onto, and the config keys that feed the candidate list
+ * (`doctor`, `checks`; not `setup`, which is never a candidate).
  * Same inputs, same hash, no new run.
  */
 export function doctorHash(
@@ -489,7 +574,6 @@ export function doctorHash(
         settings: settingsText,
         base: baseSettingsText,
         doctor: repo.doctor,
-        setup: repo.setup,
         checks: repo.checks,
       }),
     )
@@ -570,6 +654,7 @@ function emptyReport(): DoctorReport {
     sessionId: null,
     durationMinutes: 0,
     costUsd: 0,
+    turns: 0,
     results: [],
     rejected: [],
     unexpected: [],
@@ -594,6 +679,8 @@ export async function runDoctor(run: DoctorRun, deps: DoctorDeps): Promise<Docto
   report.rejected = rejected;
   if (candidates.length === 0) return report;
   const dir = deps.tmpDir;
+  const cwd = join(dir, "cwd");
+  const claudeJson = join(deps.env.HOME ?? homedir(), ".claude.json");
   try {
     mkdirSync(dir, { recursive: true });
     let settingsPath: string;
@@ -618,7 +705,6 @@ export async function runDoctor(run: DoctorRun, deps: DoctorDeps): Promise<Docto
     report.deny = composed.permissions.deny;
     const bin = join(dir, "bin");
     writeStubs(bin, stubNames(candidates));
-    const cwd = join(dir, "cwd");
     mkdirSync(cwd, { recursive: true });
     // A builder's worktree carries the served repository's project settings; so does the probe.
     const projectSettings = join(run.cfg.repoDir, ".claude", "settings.json");
@@ -626,7 +712,7 @@ export async function runDoctor(run: DoctorRun, deps: DoctorDeps): Promise<Docto
       mkdirSync(join(cwd, ".claude"), { recursive: true });
       copyFileSync(projectSettings, join(cwd, ".claude", "settings.json"));
     }
-    trustWorktree(cwd, join(deps.env.HOME ?? homedir(), ".claude.json"));
+    trustWorktree(cwd, claudeJson);
     const sessionId = deps.sessionId ?? randomUUID();
     const maxTurns = candidates.length * 2 + 4;
     const r = await deps.spawn("claude", doctorArgs(settingsPath, sessionId, maxTurns), {
@@ -640,6 +726,7 @@ export async function runDoctor(run: DoctorRun, deps: DoctorDeps): Promise<Docto
     const parsed = parseResult(r.stdout, r.timedOut);
     report.sessionId = parsed.sessionId || sessionId;
     report.costUsd = parsed.costUsd;
+    report.turns = parsed.numTurns;
     report.durationMinutes = Math.round(parsed.durationMs / 6_000) / 10;
     if (r.timedOut) report.error = "timed out";
     else if (r.code !== 0) {
@@ -655,7 +742,26 @@ export async function runDoctor(run: DoctorRun, deps: DoctorDeps): Promise<Docto
     report.error = err instanceof Error ? err.message : String(err);
     return report;
   } finally {
+    untrust(cwd, claudeJson);
     rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Drops the probe cwd's `projects` entry from `~/.claude.json` (trusted for the run; Claude Code
+ * adds its own keys there too), so each run does not leave one behind for a deleted directory.
+ * Best effort: a missing or unreadable file is left alone.
+ */
+function untrust(cwd: string, claudeJson: string): void {
+  try {
+    const j = JSON.parse(readFileSync(claudeJson, "utf8")) as {
+      projects?: Record<string, unknown>;
+    };
+    if (!j.projects || !(cwd in j.projects)) return;
+    delete j.projects[cwd];
+    writeFileSync(claudeJson, JSON.stringify(j, null, 2));
+  } catch {
+    // Not ours to repair; the stale entry is harmless.
   }
 }
 
@@ -757,7 +863,7 @@ export async function realDoctor(
       outcome: report.error === null ? "doctor" : "doctor_failed",
       title: "foreman doctor",
       model: "haiku",
-      turns: 0,
+      turns: report.turns ?? 0,
       durationMinutes: report.durationMinutes || Math.round((Date.now() - started) / 6_000) / 10,
       denials: summarize(report).denied,
       subtype: report.error === null ? "success" : "error",

@@ -72,7 +72,7 @@ describe("rejectReason", () => {
 });
 
 describe("collectCandidates", () => {
-  it("declared, then setup, then checks, then replay; deduplicated, first source wins", () => {
+  it("declared, then checks, then replay; deduplicated, first source wins; setup never", () => {
     const r = collectCandidates(
       repo({ doctor: { commands: ["acme lint", "yarn test"], replaySessions: 20 } }),
       [{ command: "yarn test", source: "replay 9c2a0000 #611" }],
@@ -80,15 +80,14 @@ describe("collectCandidates", () => {
     expect(r.candidates).toEqual([
       { command: "acme lint", source: "declared" },
       { command: "yarn test", source: "declared" },
-      { command: "pnpm install", source: "setup" },
       { command: "pnpm lint", source: "checks" },
       { command: "pnpm typecheck", source: "checks" },
       { command: "pnpm test", source: "checks" },
     ]);
     expect(r.rejected).toEqual([]);
   });
-  it("a null setup contributes nothing", () => {
-    const r = collectCandidates(repo({ setup: null, checks: ["true"] }));
+  it("setup is never a candidate: the foreman runs it itself, never a session", () => {
+    const r = collectCandidates(repo({ setup: "yarn install", checks: ["true"] }));
     expect(r.candidates).toEqual([{ command: "true", source: "checks" }]);
   });
   it("rejected candidates are reported with their reason and never listed as candidates", () => {
@@ -109,6 +108,7 @@ describe("collectCandidates", () => {
 
 const DENIAL =
   "Permission to use Bash has been denied because Claude Code is running in don't ask mode. IMPORTANT: …";
+const DENY_RULE = "Permission to use Bash with command acme use prod has been denied.";
 const toolUse = (id: string, command: string, name = "Bash") =>
   JSON.stringify({
     type: "assistant",
@@ -137,6 +137,34 @@ describe("scanBashCalls", () => {
       { command: "yarn test", denied: true },
       { command: "ls", denied: false },
       { command: "cat x", denied: true },
+    ]);
+  });
+  it("a deny-rule refusal is a denial, as is the dontAsk one; an ordinary error is not", () => {
+    const lines = [
+      toolUse("t1", "acme use prod"),
+      toolResult("t1", DENY_RULE, true),
+      toolUse("t2", "yarn test"),
+      toolResult("t2", [{ type: "text", text: DENIAL }], true),
+      toolUse("t3", "sh x.sh"),
+      toolResult("t3", "Permission to use Bash: sh: x.sh: No such file or directory", true),
+      toolUse("t4", "ls"),
+      toolResult("t4", "Exit code 1", true),
+    ];
+    expect(scanBashCalls(lines)).toEqual([
+      { command: "acme use prod", denied: true },
+      { command: "yarn test", denied: true },
+      { command: "sh x.sh", denied: false },
+      { command: "ls", denied: false },
+    ]);
+  });
+  it("a transcript line with toolDenialKind permission-rule is a denial whatever its text", () => {
+    const denied = JSON.stringify({
+      type: "user",
+      toolDenialKind: "permission-rule",
+      message: { content: [{ type: "tool_result", tool_use_id: "t1", content: "refused" }] },
+    });
+    expect(scanBashCalls([toolUse("t1", "acme use prod"), denied])).toEqual([
+      { command: "acme use prod", denied: true },
     ]);
   });
   it("a repeated tool_use id keeps the first call", () => {
@@ -233,6 +261,25 @@ describe("commandParts", () => {
   it("each simple command as written, assignments and wrappers kept", () => {
     expect(commandParts("cd x && FOO=1 acme use prod")).toEqual(["cd x", "FOO=1 acme use prod"]);
     expect(commandParts("{ a; b || c; } | d &\n(e)")).toEqual(["a", "b", "c", "d", "e"]);
+  });
+  it("never splits inside quotes or on an escaped separator", () => {
+    expect(commandParts('grep -n "a\\|b" f | head')).toEqual(['grep -n "a\\|b" f', "head"]);
+    expect(commandWords('grep -n "a\\|b" f | head')).toEqual(["grep", "head"]);
+    expect(commandParts("echo 'x; y' && ls")).toEqual(["echo 'x; y'", "ls"]);
+    expect(commandParts(`jq -c '.data | if type=="array" then map(.id) else . end'`)).toEqual([
+      `jq -c '.data | if type=="array" then map(.id) else . end'`,
+    ]);
+    expect(commandParts('echo "a \\" ; b" ; c')).toEqual(['echo "a \\" ; b"', "c"]);
+    expect(commandParts("find . -exec rm x \\; && ls")).toEqual(["find . -exec rm x \\;", "ls"]);
+  });
+  it("a heredoc anywhere makes the whole command one part", () => {
+    expect(commandParts("python3 - <<'EOF'\nimport x\nEOF")).toEqual([
+      "python3 - <<'EOF'\nimport x\nEOF",
+    ]);
+    expect(commandParts("cat <<EOF | acme x\na; b\nEOF")).toEqual([
+      "cat <<EOF | acme x\na; b\nEOF",
+    ]);
+    expect(commandParts("echo '<<' && ls")).toEqual(["echo '<<'", "ls"]);
   });
 });
 
@@ -364,6 +411,7 @@ const report = (over: Partial<DoctorReport> = {}): DoctorReport => ({
   sessionId: "7f1c0000-0000-0000-0000-000000000000",
   durationMinutes: 0.4,
   costUsd: 0,
+  turns: 3,
   results: [],
   rejected: [],
   unexpected: [],
@@ -452,6 +500,67 @@ describe("renderReport", () => {
     expect(text).not.toContain("Bash(cp a:*)");
     expect(text).not.toContain("already allowed");
   });
+  it("suggests nothing for a part that runs no real program", () => {
+    const text = renderReport(
+      report({
+        allow: [],
+        deny: [],
+        results: [
+          { command: "[ -f x ] && . ./env.sh && acme x", source: "declared", verdict: "denied" },
+        ],
+      }),
+      "mc",
+    );
+    expect(text).toContain('add to .foreman/settings.json allow:  "Bash(acme x:*)"');
+    expect(text).not.toContain("Bash([");
+    expect(text).not.toContain("Bash(.");
+  });
+  it("when every uncovered part runs no real program, one fallback line", () => {
+    const covered = renderReport(
+      report({
+        allow: ["Bash(cd *)"],
+        deny: [],
+        results: [{ command: "cd x && [ -f y ]", source: "declared", verdict: "denied" }],
+      }),
+      "mc",
+    );
+    expect(covered).toContain('add to .foreman/settings.json allow:  "Bash(cd:*)"');
+    expect(covered).not.toContain("already allowed");
+    const none = renderReport(
+      report({
+        allow: [],
+        deny: [],
+        results: [{ command: "[ -f y ]", source: "declared", verdict: "denied" }],
+      }),
+      "mc",
+    );
+    expect(none).toContain(
+      "    no allow line can cover this command; simplify it or move it under tools/",
+    );
+    expect(none).not.toContain("add to .foreman/settings.json");
+  });
+  it("shows every command on one line: newlines as ⏎, whitespace collapsed, cut at 110", () => {
+    const long = `acme x ${"y".repeat(195)}`;
+    const text = renderReport(
+      report({
+        allow: [],
+        deny: [],
+        results: [
+          { command: long, source: "declared", verdict: "denied" },
+          { command: "python3 - <<'EOF'\nimport  x\nEOF", source: "declared", verdict: "untested" },
+        ],
+        rejected: [{ command: `echo $A\n${"y".repeat(200)}`, source: "declared", reason: "r" }],
+        unexpected: ["a\n   b"],
+      }),
+      "mc",
+    );
+    expect(text).toContain(`  ${long.slice(0, 109)}…    declared`);
+    expect(text).not.toContain(long);
+    expect(text).toContain("  python3 - <<'EOF'⏎import x⏎EOF    declared");
+    expect(text).toContain("  echo $A⏎yyy");
+    expect(text).toContain("unexpected\n  a⏎ b\n");
+    for (const line of text.split("\n")) expect(line.length).toBeLessThan(200);
+  });
   it("says that a command already covered by an allow rule was still denied", () => {
     const text = renderReport(
       report({
@@ -487,12 +596,12 @@ describe("exitCodeFor", () => {
 });
 
 describe("doctorHash", () => {
-  it("changes with the settings text, the doctor block, setup or checks; stable otherwise", () => {
+  it("changes with the settings text, the doctor block or checks; stable otherwise", () => {
     const base = doctorHash('{"allow":[]}', defaultRepoConfig());
     expect(doctorHash('{"allow":[]}', defaultRepoConfig())).toBe(base);
     expect(doctorHash('{"allow":["Bash(x *)"]}', defaultRepoConfig())).not.toBe(base);
     expect(doctorHash(null, defaultRepoConfig())).not.toBe(base);
-    expect(doctorHash('{"allow":[]}', repo({ setup: null }))).not.toBe(base);
+    expect(doctorHash('{"allow":[]}', repo({ setup: null }))).toBe(base);
     expect(doctorHash('{"allow":[]}', repo({ checks: ["true"] }))).not.toBe(base);
     expect(
       doctorHash('{"allow":[]}', repo({ doctor: { commands: ["x"], replaySessions: 20 } })),
@@ -613,6 +722,7 @@ describe("runDoctor", () => {
     expect(r.error).toBeNull();
     expect(r.sessionId).toBe("7f1c0000-0000-0000-0000-000000000000");
     expect(r.durationMinutes).toBe(0.4);
+    expect(r.turns).toBe(3);
     expect(r.results).toEqual([
       { command: "acme list data", source: "declared", verdict: "allowed" },
       { command: "yarn test", source: "checks", verdict: "denied" },
@@ -700,15 +810,35 @@ describe("runDoctor", () => {
     );
     expect(calls[0]?.opts.signal).toBe(signal);
   });
-  it("trusts the probe cwd in <HOME>/.claude.json so project settings load", async () => {
+  it("trusts the probe cwd in <HOME>/.claude.json while it runs, and untrusts it after", async () => {
     const { root, cfg, stateDir, deps } = setup();
+    const claudeJson = join(root, ".claude.json");
+    writeFileSync(claudeJson, JSON.stringify({ keep: 1, projects: { "/other": { a: 1 } } }));
     const d = deps([resultLine()]);
+    let during: unknown = null;
+    const spawn = d.spawn;
+    d.spawn = async (cmd, args, opts) => {
+      during = JSON.parse(readFileSync(claudeJson, "utf8")).projects[opts.cwd];
+      return spawn(cmd, args, opts);
+    };
+    await runDoctor(
+      { cfg, repo: repoWith(["acme x"]), targetBranch: "main", stateDir, replay: false },
+      d,
+    );
+    expect(during).toEqual({ hasTrustDialogAccepted: true });
+    const j = JSON.parse(readFileSync(claudeJson, "utf8"));
+    expect(j.projects[join(d.tmpDir, "cwd")]).toBeUndefined();
+    expect(j).toEqual({ keep: 1, projects: { "/other": { a: 1 } } });
+  });
+  it("untrusts the probe cwd after a failed session too", async () => {
+    const { root, cfg, stateDir, deps } = setup();
+    const d = deps([], 1, false, "boom");
     await runDoctor(
       { cfg, repo: repoWith(["acme x"]), targetBranch: "main", stateDir, replay: false },
       d,
     );
     const j = JSON.parse(readFileSync(join(root, ".claude.json"), "utf8"));
-    expect(j.projects[join(d.tmpDir, "cwd")]).toEqual({ hasTrustDialogAccepted: true });
+    expect(j.projects[join(d.tmpDir, "cwd")]).toBeUndefined();
   });
   it("stubs exist while the session runs", async () => {
     const { cfg, stateDir, deps } = setup();

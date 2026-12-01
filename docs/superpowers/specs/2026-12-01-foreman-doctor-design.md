@@ -28,7 +28,7 @@ a warning. It never gates dispatch.
 
 | Question | Decision |
 |---|---|
-| Source of commands | Declared: a `doctor.commands` array in `.foreman/config.json`, plus `setup` and `checks` always. Replay: every command a past session was denied, read from that session's Claude Code transcript. |
+| Source of commands | Declared: a `doctor.commands` array in `.foreman/config.json`, plus `checks` always (`setup` is run by the foreman itself, never by a session). Replay: every command a past session was denied, read from that session's Claude Code transcript. |
 | Verdict mechanism | One real `claude -p` session with the exact composed settings a builder gets. A stub directory first on `PATH` holds a no-op executable per command name, so the permission verdict is real but nothing publishes, installs or pushes. |
 | Suggested fix | Two-word prefix form: `Bash(apptree list *)`. Single-word commands fall back to `Bash(yarn *)`. |
 | Shell expansion | A declared command containing `$NAME`, `${…}`, `$(…)` or backticks is rejected before the session runs, with the advice to move it under `tools/` and call `sh tools/<script>`. An absolute-path command (`/usr/bin/x`) is rejected too: it would bypass the stub directory. |
