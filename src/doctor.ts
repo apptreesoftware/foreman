@@ -1,5 +1,13 @@
 import { createHash, randomUUID } from "node:crypto";
-import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { z } from "zod";
@@ -23,17 +31,36 @@ export interface Rejected extends Candidate {
 export const EXPANSION_ADVICE =
   "shell expansion is refused in dontAsk mode; move it under tools/ and declare `sh tools/<script>`";
 
+export const ABSOLUTE_PATH_ADVICE =
+  "absolute path; the doctor finds commands through PATH, so name the command instead";
+export const LOGIN_SHELL_ADVICE =
+  "login shell; macOS path_helper reorders PATH, so the doctor's stubs would be bypassed; drop -l";
+
+const SHELLS = new Set(["sh", "bash", "zsh"]);
+
+/** `-l`, `-lc`, `-cl`, `--login`: a flag that makes a shell a login shell. */
+const isLoginFlag = (w: string) => w === "--login" || /^-[A-Za-z]*l[A-Za-z]*$/.test(w);
+
 /**
  * Why a candidate is not worth dispatching: no allow line fixes it. `$NAME`, `${…}`, `$(…)`,
- * `$!` and backticks are refused outright by `--permission-mode dontAsk`; an absolute path
- * bypasses the stub directory on `PATH`, so the doctor would run the real binary.
+ * `$!` and backticks are refused outright by `--permission-mode dontAsk`. An absolute path at
+ * any command position bypasses the stub directory on `PATH`, so the doctor would run the real
+ * binary; so does a login shell (`bash -lc …`), whose `path_helper` puts the system directories
+ * ahead of the stubs.
  */
 export function rejectReason(command: string): string | null {
   const c = command.trim();
   if (!c) return "empty command";
-  if (c.startsWith("/"))
-    return "absolute path; the doctor finds commands through PATH, so name the command instead";
+  const programs = commandParts(c).map(programWords);
+  if (programs.some((w) => w[0]?.startsWith("/"))) return ABSOLUTE_PATH_ADVICE;
   if (/\$[\w{(!?@#*-]|`/.test(c)) return EXPANSION_ADVICE;
+  for (const [program = "", ...rest] of programs) {
+    if (!SHELLS.has(program)) continue;
+    for (const w of rest) {
+      if (!w.startsWith("-")) break;
+      if (isLoginFlag(w)) return LOGIN_SHELL_ADVICE;
+    }
+  }
   return null;
 }
 
@@ -199,28 +226,35 @@ const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
 const PROGRAM_NAME = /^[A-Za-z0-9][A-Za-z0-9._+-]*$/;
 
 /**
- * The program each simple command runs, distinct, in order of first appearance: leading
- * `NAME=value` assignments and the wrappers `time`, `command`, `exec`, `nohup` and `env` (with
- * any `-flag` after `env`) are skipped. A word that is not a plain program name (`.`, `[`, `-`,
- * a path) is dropped: it is shell syntax, or a candidate already rejected.
+ * The words of one simple command from its program on: leading `NAME=value` assignments and the
+ * wrappers `time`, `command`, `exec`, `nohup` and `env` (with any `-flag` after `env`) skipped.
+ */
+function programWords(part: string): string[] {
+  const words = part.split(/\s+/);
+  let i = 0;
+  let afterEnv = false;
+  for (; i < words.length; i++) {
+    const w = words[i] ?? "";
+    if (ASSIGNMENT.test(w)) continue;
+    if (afterEnv && w.startsWith("-")) continue;
+    if (WRAPPERS.has(w)) {
+      afterEnv = w === "env";
+      continue;
+    }
+    break;
+  }
+  return words.slice(i);
+}
+
+/**
+ * The program each simple command runs, distinct, in order of first appearance (see
+ * `programWords`). A word that is not a plain program name (`.`, `[`, `-`, a path) is dropped:
+ * it is shell syntax, or a candidate already rejected.
  */
 export function commandWords(command: string): string[] {
   const out: string[] = [];
   for (const part of commandParts(command)) {
-    const words = part.split(/\s+/);
-    let i = 0;
-    let afterEnv = false;
-    for (; i < words.length; i++) {
-      const w = words[i] ?? "";
-      if (ASSIGNMENT.test(w)) continue;
-      if (afterEnv && w.startsWith("-")) continue;
-      if (WRAPPERS.has(w)) {
-        afterEnv = w === "env";
-        continue;
-      }
-      break;
-    }
-    const word = words[i];
+    const word = programWords(part)[0];
     if (word !== undefined && PROGRAM_NAME.test(word) && !out.includes(word)) out.push(word);
   }
   return out;
@@ -483,7 +517,6 @@ export interface DoctorDeps {
   /** The transcript of one past session, or null when it is gone. */
   readTranscript: (issue: number, sessionId: string) => string | null;
   env: NodeJS.ProcessEnv;
-  now: () => string;
   /** The probe session's id; `randomUUID()` when absent. */
   sessionId?: string;
   /** Where the settings, stubs and cwd for this run live; removed afterwards. */
@@ -517,6 +550,8 @@ export function doctorArgs(settingsPath: string, sessionId: string, maxTurns: nu
     "low",
     "--tools",
     "Bash",
+    // No user MCP servers: they multiply the cost and offer tools the probe could call unseen.
+    "--strict-mcp-config",
   ];
 }
 
@@ -575,6 +610,12 @@ export async function runDoctor(run: DoctorRun, deps: DoctorDeps): Promise<Docto
     writeStubs(bin, stubNames(candidates));
     const cwd = join(dir, "cwd");
     mkdirSync(cwd, { recursive: true });
+    // A builder's worktree carries the served repository's project settings; so does the probe.
+    const projectSettings = join(run.cfg.repoDir, ".claude", "settings.json");
+    if (existsSync(projectSettings)) {
+      mkdirSync(join(cwd, ".claude"), { recursive: true });
+      copyFileSync(projectSettings, join(cwd, ".claude", "settings.json"));
+    }
     trustWorktree(cwd, join(deps.env.HOME ?? homedir(), ".claude.json"));
     const sessionId = deps.sessionId ?? randomUUID();
     const maxTurns = candidates.length * 2 + 4;
@@ -590,8 +631,10 @@ export async function runDoctor(run: DoctorRun, deps: DoctorDeps): Promise<Docto
     report.costUsd = parsed.costUsd;
     report.durationMinutes = Math.round(parsed.durationMs / 6_000) / 10;
     if (r.timedOut) report.error = "timed out";
-    else if (r.code !== 0) report.error = `claude exited ${r.code}: ${r.stderr.trim().slice(-500)}`;
-    else if (parsed.subtype === "no_result") report.error = "no result line from claude";
+    else if (r.code !== 0) {
+      const detail = r.stderr.trim() || parsed.resultText || "";
+      report.error = `claude exited ${r.code}: ${detail.slice(-500)}`;
+    } else if (parsed.subtype === "no_result") report.error = "no result line from claude";
     if (report.error !== null) return report;
     const c = classify(candidates, lines);
     report.results = c.results;

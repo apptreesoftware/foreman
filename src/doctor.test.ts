@@ -52,6 +52,22 @@ describe("rejectReason", () => {
     expect(rejectReason("/usr/bin/acme")).toMatch(/absolute path/);
     expect(rejectReason("   ")).toBe("empty command");
   });
+  it("rejects an absolute path at any command position, after assignments and wrappers", () => {
+    expect(rejectReason("cd x && /usr/bin/git status")).toMatch(/absolute path/);
+    expect(rejectReason("FOO=1 /opt/bin/gh x")).toMatch(/absolute path/);
+    expect(rejectReason("env -i /bin/ls")).toMatch(/absolute path/);
+    expect(rejectReason("acme x | time /usr/bin/wc -l")).toMatch(/absolute path/);
+  });
+  it("rejects a login shell, whose path_helper would bypass the stubs", () => {
+    for (const c of ['bash -lc "gh x"', "sh -l tools/x.sh", "cd x && zsh -cl y", "bash --login"])
+      expect(rejectReason(c)).toMatch(/^login shell; .*drop -l$/);
+  });
+  it("accepts a path in argument position and a shell without -l", () => {
+    expect(rejectReason("sh tools/validate.sh")).toBeNull();
+    expect(rejectReason("grep /etc/hosts x")).toBeNull();
+    expect(rejectReason('bash -c "acme x"')).toBeNull();
+    expect(rejectReason("bash --noprofile tools/x.sh")).toBeNull();
+  });
 });
 
 describe("collectCandidates", () => {
@@ -535,29 +551,35 @@ describe("summarize", () => {
 });
 
 describe("runDoctor", () => {
-  function setup(settings = '{"allow":["Bash(acme list *)"],"deny":["Bash(acme use *)"]}') {
+  function setup(
+    settings = '{"allow":["Bash(acme list *)"],"deny":["Bash(acme use *)"]}',
+    projectSettings: string | null = null,
+  ) {
     const root = mkdtempSync(join(tmpdir(), "tt-doctor-"));
     const repoDir = join(root, "clone");
     mkdirSync(join(repoDir, ".foreman"), { recursive: true });
     writeFileSync(join(repoDir, ".foreman", "settings.json"), settings);
+    if (projectSettings !== null) {
+      mkdirSync(join(repoDir, ".claude"), { recursive: true });
+      writeFileSync(join(repoDir, ".claude", "settings.json"), projectSettings);
+    }
     const stateDir = join(root, "state");
     const cfg = parseConfig(
       JSON.stringify({ repo: "acme/widgets", host: "mac-a", repoDir, project: 1 }),
     );
     const calls: Array<{ cmd: string; args: string[]; opts: SpawnOptions }> = [];
-    const deps = (stdoutLines: string[], code = 0, timedOut = false): DoctorDeps => ({
+    const deps = (stdoutLines: string[], code = 0, timedOut = false, stderr = ""): DoctorDeps => ({
       spawn: async (cmd, args, opts) => {
         calls.push({ cmd, args, opts });
-        return { code, stdout: stdoutLines.join("\n"), stderr: "", timedOut, interrupted: false };
+        return { code, stdout: stdoutLines.join("\n"), stderr, timedOut, interrupted: false };
       },
       sessions: [],
       readTranscript: () => null,
       env: { PATH: "/usr/bin", HOME: root, ANTHROPIC_API_KEY: "leak" },
-      now: () => "2026-12-01T00:00:00.000Z",
       sessionId: "7f1c0000-0000-0000-0000-000000000000",
       tmpDir: join(stateDir, "doctor", "run1"),
     });
-    return { cfg, stateDir, calls, deps };
+    return { root, cfg, stateDir, calls, deps };
   }
   const resultLine = (denials: unknown[] = []) =>
     JSON.stringify({
@@ -608,6 +630,74 @@ describe("runDoctor", () => {
     expect(call?.opts.env.ANTHROPIC_API_KEY).toBeUndefined();
     expect(call?.opts.input).toContain("1. acme list data\n2. yarn test");
     expect(existsSync(d.tmpDir)).toBe(false);
+  });
+  it("passes the exact builder-like argv, strict MCP config included", () => {
+    expect(doctorArgs("/s/settings.json", "sid", 8)).toEqual([
+      "-p",
+      "--output-format",
+      "stream-json",
+      "--verbose",
+      "--max-turns",
+      "8",
+      "--permission-mode",
+      "dontAsk",
+      "--permission-prompts",
+      "none",
+      "--setting-sources",
+      "user,project",
+      "--settings",
+      "/s/settings.json",
+      "--session-id",
+      "sid",
+      "--model",
+      "haiku",
+      "--effort",
+      "low",
+      "--tools",
+      "Bash",
+      "--strict-mcp-config",
+    ]);
+  });
+  it("copies the clone's .claude/settings.json into the probe cwd, as a worktree carries it", async () => {
+    const { cfg, stateDir, deps } = setup(undefined, '{"permissions":{"allow":["Bash(make *)"]}}');
+    const d = deps([resultLine()]);
+    let seen: string | null = null;
+    const spawn = d.spawn;
+    d.spawn = async (cmd, args, opts) => {
+      const p = join(opts.cwd, ".claude", "settings.json");
+      seen = existsSync(p) ? readFileSync(p, "utf8") : null;
+      return spawn(cmd, args, opts);
+    };
+    await runDoctor(
+      { cfg, repo: repoWith(["acme x"]), targetBranch: "main", stateDir, replay: false },
+      d,
+    );
+    expect(seen).toBe('{"permissions":{"allow":["Bash(make *)"]}}');
+  });
+  it("creates no .claude/ in the probe cwd when the clone has no project settings", async () => {
+    const { cfg, stateDir, deps } = setup();
+    const d = deps([resultLine()]);
+    let seen = true;
+    const spawn = d.spawn;
+    d.spawn = async (cmd, args, opts) => {
+      seen = existsSync(join(opts.cwd, ".claude"));
+      return spawn(cmd, args, opts);
+    };
+    await runDoctor(
+      { cfg, repo: repoWith(["acme x"]), targetBranch: "main", stateDir, replay: false },
+      d,
+    );
+    expect(seen).toBe(false);
+  });
+  it("trusts the probe cwd in <HOME>/.claude.json so project settings load", async () => {
+    const { root, cfg, stateDir, deps } = setup();
+    const d = deps([resultLine()]);
+    await runDoctor(
+      { cfg, repo: repoWith(["acme x"]), targetBranch: "main", stateDir, replay: false },
+      d,
+    );
+    const j = JSON.parse(readFileSync(join(root, ".claude.json"), "utf8"));
+    expect(j.projects[join(d.tmpDir, "cwd")]).toEqual({ hasTrustDialogAccepted: true });
   });
   it("stubs exist while the session runs", async () => {
     const { cfg, stateDir, deps } = setup();
@@ -699,6 +789,62 @@ describe("runDoctor", () => {
       "timed out",
     );
     expect((await run([], 0, false)).error).toMatch(/no result/);
+  });
+  it("a non-zero exit with empty stderr reports the result text", async () => {
+    const { cfg, stateDir, deps } = setup();
+    const line = JSON.stringify({
+      type: "result",
+      subtype: "success",
+      is_error: true,
+      session_id: "7f1c0000-0000-0000-0000-000000000000",
+      result: "usage limit reached",
+    });
+    const r = await runDoctor(
+      { cfg, repo: repoWith(["acme x"]), targetBranch: "main", stateDir, replay: false },
+      deps([line], 1),
+    );
+    expect(r.error).toBe("claude exited 1: usage limit reached");
+  });
+  it("removes the tmp dir after a timeout, a non-zero exit and a bad settings file", async () => {
+    const { cfg, stateDir, deps } = setup();
+    const go = (d: DoctorDeps) =>
+      runDoctor(
+        { cfg, repo: repoWith(["acme x"]), targetBranch: "main", stateDir, replay: false },
+        d,
+      );
+    const timedOut = deps([], 0, true);
+    expect((await go(timedOut)).error).toBe("timed out");
+    expect(existsSync(timedOut.tmpDir)).toBe(false);
+    const exited = deps([], 2, false, "boom");
+    expect((await go(exited)).error).toBe("claude exited 2: boom");
+    expect(existsSync(exited.tmpDir)).toBe(false);
+    const bad = setup('{"allow":"x"}');
+    const badDeps = bad.deps([resultLine()]);
+    const r = await runDoctor(
+      {
+        cfg: bad.cfg,
+        repo: repoWith(["acme x"]),
+        targetBranch: "main",
+        stateDir: bad.stateDir,
+        replay: false,
+      },
+      badDeps,
+    );
+    expect(r.error).toMatch(/settings\.json/);
+    expect(existsSync(badDeps.tmpDir)).toBe(false);
+  });
+  it("a spawn that throws is an error with its message, and the tmp dir is removed", async () => {
+    const { cfg, stateDir, deps } = setup();
+    const d = deps([]);
+    d.spawn = async () => {
+      throw new Error("spawn claude ENOENT");
+    };
+    const r = await runDoctor(
+      { cfg, repo: repoWith(["acme x"]), targetBranch: "main", stateDir, replay: false },
+      d,
+    );
+    expect(r.error).toBe("spawn claude ENOENT");
+    expect(existsSync(d.tmpDir)).toBe(false);
   });
   it("a bad .foreman/settings.json is an error that names the file", async () => {
     const { cfg, stateDir, deps } = setup('{"allow":"x"}');
