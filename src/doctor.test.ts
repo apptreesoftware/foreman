@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { collectCandidates, EXPANSION_ADVICE, rejectReason } from "./doctor.ts";
+import {
+  collectCandidates,
+  deniedCommandsFromTranscript,
+  EXPANSION_ADVICE,
+  rejectReason,
+  replayCandidates,
+  scanBashCalls,
+} from "./doctor.ts";
 import { defaultRepoConfig } from "./repo-config.ts";
 
 const repo = (over: Partial<ReturnType<typeof defaultRepoConfig>> = {}) => ({
@@ -55,5 +62,102 @@ describe("collectCandidates", () => {
         reason: expect.stringMatching(/absolute path/),
       },
     ]);
+  });
+});
+
+const DENIAL =
+  "Permission to use Bash has been denied because Claude Code is running in don't ask mode. IMPORTANT: …";
+const toolUse = (id: string, command: string, name = "Bash") =>
+  JSON.stringify({
+    type: "assistant",
+    message: { content: [{ type: "tool_use", id, name, input: { command } }] },
+  });
+const toolResult = (id: string, content: unknown, isError = false) =>
+  JSON.stringify({
+    type: "user",
+    message: { content: [{ type: "tool_result", tool_use_id: id, is_error: isError, content }] },
+  });
+
+describe("scanBashCalls", () => {
+  it("pairs each Bash tool_use with its result, in call order, string or array content", () => {
+    const lines = [
+      toolUse("t1", "yarn test"),
+      toolResult("t1", DENIAL, true),
+      toolUse("t2", "ls"),
+      toolResult("t2", [{ type: "text", text: "a\nb" }]),
+      toolUse("t3", "cat x"),
+      toolResult("t3", [{ type: "text", text: DENIAL }], true),
+      toolUse("t4", "/x", "Read"),
+      "not json",
+      "",
+    ];
+    expect(scanBashCalls(lines)).toEqual([
+      { command: "yarn test", denied: true },
+      { command: "ls", denied: false },
+      { command: "cat x", denied: true },
+    ]);
+  });
+  it("a tool_use with no result (session killed) is left out", () => {
+    expect(scanBashCalls([toolUse("t1", "yarn test")])).toEqual([]);
+  });
+});
+
+describe("deniedCommandsFromTranscript", () => {
+  it("returns the denied commands once each, in order", () => {
+    const text = [
+      toolUse("t1", "yarn test"),
+      toolResult("t1", DENIAL, true),
+      toolUse("t2", "ls"),
+      toolResult("t2", "ok"),
+      toolUse("t3", "yarn test"),
+      toolResult("t3", DENIAL, true),
+    ].join("\n");
+    expect(deniedCommandsFromTranscript(text)).toEqual(["yarn test"]);
+  });
+});
+
+describe("replayCandidates", () => {
+  const session = (over: Partial<import("./sessions.ts").SessionLogEntry>) => ({
+    t: "2026-11-30T00:00:00.000Z",
+    host: "mac-a",
+    role: "builder",
+    issue: 611,
+    sessionId: "9c2a0000-0000-0000-0000-000000000000",
+    attempt: 1,
+    costUsd: 0,
+    outcome: "blocked",
+    model: "x",
+    turns: 1,
+    durationMinutes: 1,
+    denials: 1,
+    subtype: "success",
+    ...over,
+  });
+  it("reads the most recent sessions with denials, skips missing transcripts and doctor runs", () => {
+    const transcripts: Record<string, string> = {
+      "611/9c2a0000-0000-0000-0000-000000000000": [
+        toolUse("t1", "yarn test"),
+        toolResult("t1", DENIAL, true),
+      ].join("\n"),
+    };
+    const sessions = [
+      session({}),
+      session({ issue: 612, sessionId: "missing", t: "2026-11-30T01:00:00.000Z" }),
+      session({ issue: 0, sessionId: "doc", role: "doctor", t: "2026-11-30T02:00:00.000Z" }),
+      session({ issue: 613, sessionId: "clean", denials: 0, t: "2026-11-30T03:00:00.000Z" }),
+    ];
+    const read = (issue: number, id: string) => transcripts[`${issue}/${id}`] ?? null;
+    expect(replayCandidates(sessions, 20, read)).toEqual([
+      { command: "yarn test", source: "replay 9c2a0000 #611" },
+    ]);
+    expect(replayCandidates(sessions, 0, read)).toEqual([]);
+  });
+  it("limit counts sessions, newest first", () => {
+    const read = () => [toolUse("t1", "x"), toolResult("t1", DENIAL, true)].join("\n");
+    const sessions = [
+      session({ issue: 1, sessionId: "a", t: "2026-11-30T00:00:00.000Z" }),
+      session({ issue: 2, sessionId: "b", t: "2026-11-30T01:00:00.000Z" }),
+    ];
+    expect(replayCandidates(sessions, 1, read)).toEqual([{ command: "x", source: "replay b #2" }]);
   });
 });
