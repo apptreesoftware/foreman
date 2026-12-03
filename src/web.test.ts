@@ -3,6 +3,7 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import type { DoctorPage } from "./doctor.ts";
 import type { FeedEntry } from "./feed.ts";
 import type { NextReport } from "./next.ts";
 import type { SessionRange } from "./session-history.ts";
@@ -52,6 +53,19 @@ const nextReport: NextReport = {
   stopAt: null,
   explain: ["idle: x"],
   prs: [],
+};
+const doctorPage: DoctorPage = {
+  current: {
+    hash: "h1",
+    ranAt: "2026-12-02T10:00:00.000Z",
+    denied: 0,
+    allowed: 1,
+    untested: 0,
+    rejected: 0,
+    sessionId: null,
+    error: null,
+  },
+  saved: null,
 };
 
 describe("web server", () => {
@@ -136,6 +150,7 @@ describe("web server", () => {
         byIssue: [],
       };
     },
+    doctor: () => doctorPage,
     setTheme: async (theme) => {
       themes.push(theme);
       return `theme is now ${theme}`;
@@ -236,6 +251,26 @@ describe("web server", () => {
     expect(await r.json()).toEqual({ session: sid, entries: entries.slice(-2) });
     const all = await (await fetch(`${base}/api/feed?session=${sid}`)).json();
     expect(all.entries).toHaveLength(5);
+  });
+  it("serves the doctor page payload", async () => {
+    const r = await fetch(`${base}/api/doctor`);
+    expect(await r.json()).toEqual(doctorPage);
+  });
+  it("rejects a foreign Host on GET /api/doctor", async () => {
+    const status = await new Promise<number>((resolve) => {
+      const req = http.request(
+        {
+          host: "127.0.0.1",
+          port: (server.address() as AddressInfo).port,
+          path: "/api/doctor",
+          method: "GET",
+          headers: { host: "evil.example:80" },
+        },
+        (res) => resolve(res.statusCode ?? 0),
+      );
+      req.end();
+    });
+    expect(status).toBe(403);
   });
   it("performs an owner action on a listed epic", async () => {
     const r = await fetch(`${base}/api/owner`, {
@@ -404,6 +439,7 @@ describe("web server with webAuth", () => {
       byRole: [],
       byIssue: [],
     }),
+    doctor: () => ({ current: null, saved: null }),
     setTheme: async () => "",
     setCap: async () => "",
     refresh: async () => "",
@@ -558,6 +594,7 @@ describe("web server with webHosts", () => {
       byRole: [],
       byIssue: [],
     }),
+    doctor: () => ({ current: null, saved: null }),
     setTheme: async () => "",
     setCap: async () => "",
     refresh: async () => "",
