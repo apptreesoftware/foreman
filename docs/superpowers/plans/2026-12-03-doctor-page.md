@@ -547,7 +547,7 @@ After `loadSessions` add:
     const parts = [];
     const cur = d.current;
     const s = d.saved;
-    const hint = r?.name ? `foreman -p ${esc(r.name)} doctor` : "foreman doctor";
+    const hint = r?.instance ? `foreman -p ${esc(r.instance)} doctor` : "foreman doctor";
     if (cur && cur.ranAt === null) parts.push(`<div class="banners">${bannerHtml([{ cls: "warn", text: "doctor running now; the report below is the previous one", fix: "" }])}</div>`);
     if (!s) {
       parts.push(`<div class="card empty">${cur ? "the daemon has not finished a doctor run yet" : "no doctor run yet"} · run <span class="mono">${hint}</span> in a terminal for an immediate report</div>`);
@@ -580,55 +580,3 @@ After `loadSessions` add:
   }
 ```
 
-Check `r.name` exists on the status report: `grep -n '"name"\|name:' src/status.ts`. If the instance name field is called something else (e.g. `instance`), use that; if absent, drop the `-p` form and keep `foreman doctor`.
-
-- [ ] **Step 5: Refetch when a run lands**
-
-In the poll loop, after the `if (tab === "session" …) loadSessions();` line add:
-
-```js
-    if (tab === "doctor" && `${r.doctor?.hash}|${r.doctor?.ranAt}` !== doctorKey) loadDoctor();
-```
-
-- [ ] **Step 6: Build and lint**
-
-Run: `pnpm lint && pnpm typecheck && pnpm test && pnpm build`
-Expected: green; `dist/web.html` updated.
-
-- [ ] **Step 7: Commit**
-
-```bash
-git add src/web.html
-git commit -m "feat(web): Doctor tab with the full report; the doctor bar links to it
-
-Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>"
-```
-
----
-
-### Task 6: Live check against mc-v2
-
-**Files:** none.
-
-- [ ] **Step 1: Rebuild and restart the daemon**
-
-```bash
-pnpm build
-foreman -p mc-v2 stop
-foreman -p mc-v2 start
-```
-
-Expected: the daemon starts; within a minute or two its logs show `doctor started` then `doctor finished` (`tail -f ~/.foreman/mc-v2/logs/foreman.log`). Note: a restart does not rerun the doctor when the hash is unchanged; if `~/.foreman/mc-v2/doctor/report.json` does not appear, add a trailing newline to mc-v2's `.foreman/settings.json` to change the hash, then remove it after.
-
-- [ ] **Step 2: Open the page**
-
-Open the mc-v2 status URL (`foreman -p mc-v2 status` prints it). Confirm:
-- the Doctor nav entry is present and `#doctor` shows the report;
-- the counts on the Doctor tab equal the counts in the red bar (if any);
-- clicking the bar lands on the Doctor tab;
-- Copy on an allow line puts `Bash(...)` on the clipboard;
-- a hard reload on `#doctor` stays on the tab.
-
-- [ ] **Step 3: Report**
-
-Note any mismatch between the bar and the tab, and whether the file exists at `~/.foreman/mc-v2/doctor/report.json`. Do not commit mc-v2's `.foreman/` edits.
