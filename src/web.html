@@ -93,7 +93,7 @@
   .banner.bad { background: var(--bad-soft); color: var(--bad); }
   .banner.ok { background: var(--ok-soft); color: var(--ok); }
   .banner .fix { margin-left: auto; font-weight: 500; opacity: .85; }
-  .banner a { color: inherit; text-decoration: underline; }
+  .banner a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
   .nextout { padding: 12px 16px; margin-bottom: 16px; }
   .nextout pre { margin: 0; white-space: pre-wrap; font: 12.5px/1.5 var(--mono); color: var(--ink-2); }
   .nextout .hd { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; font-weight: 600; }
@@ -226,6 +226,14 @@
   .wt .since { color: var(--ink-3); font-size: 12.5px; white-space: nowrap; }
   .linkrow { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 16px; border-radius: 12px; border: 1px dashed var(--line); color: var(--ink-2); margin-top: 20px; flex-wrap: wrap; }
   .linkrow a { font-weight: 600; }
+  .rules { display: grid; grid-template-columns: 1fr auto auto; gap: 6px 14px; align-items: center; padding: 12px 16px; }
+  .rules .n { color: var(--ink-3); font-size: 12.5px; white-space: nowrap; }
+  .rules button { font: 600 11.5px/1 var(--sans); padding: 5px 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--sunk); color: var(--ink-2); cursor: pointer; }
+  .cmds { padding: 6px 16px 12px; }
+  .cmd { padding: 8px 0; border-top: 1px solid var(--line); }
+  .cmd:first-child { border-top: 0; }
+  .cmd .src { margin-left: 8px; }
+  .cmd .adv { margin: 4px 0 0 14px; color: var(--ink-2); font-size: 12.5px; }
 
   /* Board: one card per group, a table of its open issues with model and effort pickers. */
   .filters { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 18px; }
@@ -376,6 +384,7 @@
       <a href="#waiting" data-nav="waiting"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span class="lbl">Waiting on</span><span class="count" id="countWaiting">0</span></a>
       <a href="#board" data-nav="board"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="5" height="16" rx="1.5"/><rect x="10" y="4" width="5" height="11" rx="1.5"/><rect x="17" y="4" width="4" height="7" rx="1.5"/></svg><span class="lbl">Board</span></a>
       <a href="#session" data-nav="session"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"/></svg><span class="lbl">Session</span></a>
+      <a href="#doctor" data-nav="doctor"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3v7a3 3 0 0 0 6 0V3"/><path d="M12 13v4a3 3 0 0 0 6 0v-2"/><circle cx="18" cy="13" r="2"/></svg><span class="lbl">Doctor</span></a>
     </div>
     <div class="foot"><span id="pidline">–</span><div class="swatches" id="swatches">Theme </div></div>
   </nav>
@@ -404,6 +413,7 @@
       <div id="sessionBody"><div class="card empty">loading…</div></div>
       <div class="sec"><div class="sec-h"><h3>Daemon</h3><span>what today's sessions run as, and how many may run</span></div><div class="card dm" id="daemonCard"></div></div>
     </section>
+    <section data-tab="doctor" hidden><div class="top"><h1>Doctor</h1><span class="sub">which commands the roles' permissions would deny, from the daemon's last probe</span></div><div id="doctorBody"><div class="card empty">loading…</div></div></section>
   </main>
 </div>
 </div>
@@ -454,7 +464,7 @@
   }
 
   // ---- routing: one section per tab, chosen by location.hash so a reload keeps the tab ----
-  const TABS = ["dashboard", "needs-you", "waiting", "board", "session"];
+  const TABS = ["dashboard", "needs-you", "waiting", "board", "session", "doctor"];
   let tab = "dashboard";
   function route() {
     const want = location.hash.slice(1);
@@ -462,6 +472,7 @@
     for (const s of document.querySelectorAll("section[data-tab]")) s.hidden = s.dataset.tab !== tab;
     for (const a of document.querySelectorAll("[data-nav]")) a.classList.toggle("on", a.dataset.nav === tab);
     if (tab === "session") loadSessions();
+    if (tab === "doctor") loadDoctor();
   }
   window.addEventListener("hashchange", route);
 
@@ -505,8 +516,8 @@
     if (r.orphan) rows.push({ cls: "bad", text: `child ${esc(r.orphan.pid)} still running for ${link("issues", r.orphan.issue)}`, fix: "" });
     if (r.unfinished) rows.push({ cls: "bad", text: `${esc(r.unfinished.mode)} bookkeeping unfinished for ${esc(r.unfinished.role)} ${link("issues", r.unfinished.issue)}`, fix: "run ctl abort" });
     if (r.stopping) rows.push({ cls: "warn", text: `${esc(r.stopping.mode)} requested at ${t(r.stopping.at)}`, fix: "" });
-    if (r.doctor?.error) rows.push({ cls: "warn", text: `doctor could not run: ${esc(r.doctor.error)}`, fix: "foreman doctor" });
-    else if (r.doctor?.ranAt && r.doctor.denied + r.doctor.untested + r.doctor.rejected > 0) rows.push({ cls: "bad", text: `doctor: ${esc(r.doctor.denied)} denied, ${esc(r.doctor.untested)} untested, ${esc(r.doctor.rejected)} rejected — a builder will block on these`, fix: "foreman doctor" });
+    if (r.doctor?.error) rows.push({ cls: "warn", text: `<a href="#doctor">doctor could not run: ${esc(r.doctor.error)}</a>`, fix: "foreman doctor" });
+    else if (r.doctor?.ranAt && r.doctor.denied + r.doctor.untested + r.doctor.rejected > 0) rows.push({ cls: "bad", text: `<a href="#doctor">doctor: ${esc(r.doctor.denied)} denied, ${esc(r.doctor.untested)} untested, ${esc(r.doctor.rejected)} rejected — a builder will block on these</a>`, fix: "open the Doctor tab" });
     return rows;
   }
   const bannerHtml = (rows) => rows.map((b) => `<div class="banner ${b.cls}"><span>${b.text}</span>${b.fix ? `<span class="fix">${b.fix}</span>` : ""}</div>`).join("");
@@ -914,6 +925,53 @@
       renderSessions();
     } catch { $("sessionBody").innerHTML = '<div class="card empty">could not load the history</div>'; }
   }
+  // ---- doctor: fetched when the tab opens and whenever the daemon finishes a run ----
+  let doctorKey = null;
+  async function loadDoctor() {
+    try {
+      const res = await fetch("/api/doctor");
+      const d = await res.json();
+      if (!res.ok) { $("doctorBody").innerHTML = `<div class="card empty">${esc(d.error ?? "could not load the report")}</div>`; return; }
+      doctorKey = `${r?.doctor?.hash}|${r?.doctor?.ranAt}`;
+      renderDoctor(d);
+    } catch { $("doctorBody").innerHTML = '<div class="card empty">could not load the report</div>'; }
+  }
+  const oneLine = (c) => { const f = String(c).trim().replace(/\n/g, "⏎").replace(/\s+/g, " "); return f.length > 110 ? `${f.slice(0, 109)}…` : f; };
+  function renderDoctor(d) {
+    const parts = [];
+    const cur = d.current;
+    const s = d.saved;
+    const hint = r?.instance ? `foreman -p ${esc(r.instance)} doctor` : "foreman doctor";
+    if (cur && cur.ranAt === null) parts.push(`<div class="banners">${bannerHtml([{ cls: "warn", text: "doctor running now; the report below is the previous one", fix: "" }])}</div>`);
+    if (!s) {
+      parts.push(`<div class="card empty">${cur ? "the daemon has not finished a doctor run yet" : "no doctor run yet"} · run <span class="mono">${hint}</span> in a terminal for an immediate report</div>`);
+      $("doctorBody").innerHTML = parts.join("");
+      return;
+    }
+    const rep = s.report;
+    const n = (v) => rep.results.filter((x) => x.verdict === v).length;
+    const counts = `${n("denied")} denied, ${n("allowed")} allowed, ${n("untested")} untested, ${rep.rejected.length} rejected`;
+    const meta = [`ran ${t(s.ranAt)}`, rep.sessionId ? `session ${esc(rep.sessionId.slice(0, 8))}` : null, rep.durationMinutes ? `${esc(rep.durationMinutes)} min` : null, s.stale ? "from an earlier configuration" : null].filter(Boolean).join(" · ");
+    if (rep.error !== null) parts.push(`<div class="banners">${bannerHtml([{ cls: "warn", text: `doctor could not run: ${esc(rep.error)}`, fix: hint }])}</div>`);
+    else if (n("denied") + n("untested") + rep.rejected.length === 0) parts.push(`<div class="banners">${bannerHtml([{ cls: "ok", text: `all ${n("allowed")} commands allowed`, fix: "" }])}</div>`);
+    parts.push(`<div class="card" style="padding:12px 16px"><b>${esc(counts)}</b><div class="muted" style="margin-top:4px">${meta}</div></div>`);
+    const sec = (title, sub, body) => (body ? `<div class="sec"><div class="sec-h"><h3>${title}</h3><span>${sub}</span></div><div class="card">${body}</div></div>` : "");
+    const plural = (c) => `${c} command${c === 1 ? "" : "s"}`;
+    const u = s.unique;
+    parts.push(sec("Add to .foreman/settings.json allow", "one line per missing rule; Copy puts it on the clipboard",
+      u.allow.length ? `<div class="rules">${u.allow.map((x) => `<span class="mono">"${esc(x.rule)}"</span><span class="n">${plural(x.commands)}</span><button type="button" data-copy="${esc(x.rule)}">Copy</button>`).join("")}</div>` : ""));
+    parts.push(sec("Denied by a deny rule", "a deny rule wins; an allow line cannot help",
+      u.deny.length ? `<div class="rules">${u.deny.map((x) => `<span class="mono">${esc(x.rule)}</span><span class="n">${plural(x.commands)}</span><span></span>`).join("")}</div>` : ""));
+    parts.push(sec("Refused by Claude Code itself", "an allow rule matches, yet the command was denied",
+      u.covered.length ? `<div class="cmds">${u.covered.map((g) => `<div class="cmd"><b>${esc(g.reason)}</b><span class="muted src">${plural(g.commands)}</span>${g.examples.map((e) => `<div class="adv mono">${esc(e)}</div>`).join("")}</div>`).join("")}</div>` : ""));
+    const cmdRows = (rows, extra) => (rows.length ? `<div class="cmds">${rows.map((x) => `<div class="cmd"><span class="mono">${esc(oneLine(x.command))}</span><span class="muted src">${esc(x.source)}</span>${extra(x)}</div>`).join("")}</div>` : "");
+    parts.push(sec("Denied", "each command, where it came from, and what to do", cmdRows(rep.results.filter((x) => x.verdict === "denied"), (x) => x.advice.map((a) => `<div class="adv">${esc(a)}</div>`).join(""))));
+    parts.push(sec("Untested", "the probe session never ran these; nothing is known", cmdRows(rep.results.filter((x) => x.verdict === "untested"), () => "")));
+    parts.push(sec("Rejected", "not sent to the session", cmdRows(rep.rejected, (x) => `<div class="adv">${esc(x.reason)}</div>`)));
+    parts.push(sec("Unexpected", "commands the session ran that were not on its list", rep.unexpected.length ? `<div class="cmds">${rep.unexpected.map((c) => `<div class="cmd"><span class="mono">${esc(oneLine(c))}</span></div>`).join("")}</div>` : ""));
+    $("doctorBody").innerHTML = parts.join("");
+    for (const b of $("doctorBody").querySelectorAll("[data-copy]")) b.onclick = () => navigator.clipboard.writeText(b.dataset.copy).then(() => toast("copied"), () => toast("could not copy", true));
+  }
   const outcomeClass = (o) => (/^(pr_opened|approved|passed|phase_closed|plan_drafted)$/.test(o) ? "ok" : /^(blocked|failed|aborted|error_max_turns|interrupted)$/.test(o) ? "bad" : "warn");
   // Past 120 days a bar per day is thinner than a pixel; seven days per bar keeps it readable.
   function weekly(daily) {
@@ -1022,6 +1080,7 @@
     renderDaemon(r);
     // The history only changes when a session finishes, so refetch then, not on every poll.
     if (tab === "session" && (r.recent?.[0]?.sessionId ?? null) !== lastSessionKey) loadSessions();
+    if (tab === "doctor" && `${r.doctor?.hash}|${r.doctor?.ranAt}` !== doctorKey) loadDoctor();
     if (!feedPinned) feedSession = r.current?.sessionId ?? r.recent?.[0]?.sessionId ?? null;
     loadFeed();
   }
