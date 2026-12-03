@@ -1205,7 +1205,14 @@ export function scheduleDoctor(o: {
       o.state.patch({
         doctor: { ...pending, ...summarize(r), ranAt, sessionId: r.sessionId, error: r.error },
       });
-      o.save?.(r, ranAt);
+      try {
+        o.save?.(r, ranAt);
+      } catch (err) {
+        // The counts in state.json are already right; only the full report for the page is lost.
+        log("warn", "doctor report not saved", {
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
       log("info", "doctor finished", { ...summarize(r), error: r.error, sessionId: r.sessionId });
     },
     (err) => {

@@ -1638,6 +1638,21 @@ describe("scheduleDoctor", () => {
     expect(st.read()).toMatchObject({ hash: "h3", error: "boom" });
     expect(saved).toHaveLength(1);
   });
+  it("a save that throws is a warning, never an unhandled rejection", async () => {
+    const st = store();
+    let resolve: (r: DoctorReport) => void = () => {};
+    const run = () =>
+      new Promise<DoctorReport>((r) => {
+        resolve = r;
+      });
+    const save = () => {
+      throw new Error("disk full");
+    };
+    scheduleDoctor({ state: st, hash: "h1", now: () => "t1", run, save });
+    resolve(report({ results: [{ command: "a", source: "s", verdict: "allowed" }] }));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(st.read()).toMatchObject({ hash: "h1", ranAt: "t1", allowed: 1, error: null });
+  });
 });
 
 describe("doctor report file", () => {
