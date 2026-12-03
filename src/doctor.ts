@@ -5,6 +5,7 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -1138,9 +1139,13 @@ export function doctorReportPath(stateDir: string): string {
   return join(stateDir, "doctor", "report.json");
 }
 
+/** Write to a temp file then rename, so a reader never sees a partial file. */
 export function writeDoctorReport(stateDir: string, file: DoctorReportFile): void {
   mkdirSync(join(stateDir, "doctor"), { recursive: true });
-  writeFileSync(doctorReportPath(stateDir), `${JSON.stringify(file, null, 2)}\n`);
+  const p = doctorReportPath(stateDir);
+  const tmp = `${p}.tmp`;
+  writeFileSync(tmp, `${JSON.stringify(file, null, 2)}\n`);
+  renameSync(tmp, p);
 }
 
 /** Null for a missing, unparsable or off-schema file: the page then says "no run yet". */

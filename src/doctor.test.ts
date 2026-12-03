@@ -1621,6 +1621,7 @@ describe("doctor report file", () => {
       ranAt: "2026-12-02T10:00:00.000Z",
       report: r,
     });
+    expect(existsSync(`${doctorReportPath(dir)}.tmp`)).toBe(false);
   });
   it("reads null when the file is missing, unparsable or off-schema", () => {
     const dir = mkdtempSync(join(tmpdir(), "tt-doctor-file-"));
