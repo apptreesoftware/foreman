@@ -680,7 +680,7 @@ export function coveredReason(command: string): string {
   return COVERED_REASONS.unknown;
 }
 
-function adviceFor(command: string, allow: string[], deny: string[]): string[] {
+export function adviceFor(command: string, allow: string[], deny: string[]): string[] {
   const { parts, denyRules, uncovered, skipped, allowRule } = partVerdicts(command, allow, deny);
   const lines = denyRules.map(
     (rule) => `denied by rule ${rule}; a deny rule wins, an allow line cannot help`,
@@ -747,6 +747,46 @@ export function uniqueRules(r: DoctorReport): UniqueRules {
       b.commands - a.commands || COVERED_ORDER.indexOf(a.reason) - COVERED_ORDER.indexOf(b.reason),
   );
   return { allow: sorted(allow), deny: sorted(deny), covered: byCause };
+}
+
+/** What `GET /api/doctor` serves: the page renders this and never matches rules itself. */
+export interface DoctorPage {
+  /** From state.json: the hash the daemon expects now, and whether a run is pending (ranAt null). */
+  current: DoctorState | null;
+  saved: {
+    hash: string;
+    ranAt: string;
+    /** True when the daemon's inputs changed since this report ran: shown, but labelled. */
+    stale: boolean;
+    report: Omit<DoctorReport, "results"> & {
+      results: Array<CandidateResult & { advice: string[] }>;
+    };
+    unique: UniqueRules;
+  } | null;
+}
+
+export function describeDoctorPage(
+  current: DoctorState | null,
+  file: DoctorReportFile | null,
+): DoctorPage {
+  if (!file) return { current, saved: null };
+  const r = file.report;
+  return {
+    current,
+    saved: {
+      hash: file.hash,
+      ranAt: file.ranAt,
+      stale: current !== null && current.hash !== file.hash,
+      report: {
+        ...r,
+        results: r.results.map((x) => ({
+          ...x,
+          advice: x.verdict === "denied" ? adviceFor(x.command, r.allow, r.deny) : [],
+        })),
+      },
+      unique: uniqueRules(r),
+    },
+  };
 }
 
 const DISPLAY_WIDTH = 110;

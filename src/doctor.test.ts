@@ -12,6 +12,7 @@ import {
   type DoctorDeps,
   type DoctorReport,
   deniedCommandsFromTranscript,
+  describeDoctorPage,
   doctorArgs,
   doctorHash,
   doctorPrompt,
@@ -1676,5 +1677,43 @@ describe("doctor report file", () => {
     expect(readDoctorReport(dir)).toBeNull();
     writeFileSync(doctorReportPath(dir), JSON.stringify({ hash: "h", ranAt: "t", report: {} }));
     expect(readDoctorReport(dir)).toBeNull();
+  });
+});
+
+describe("describeDoctorPage", () => {
+  const current = {
+    hash: "h2",
+    ranAt: "t2",
+    denied: 1,
+    allowed: 0,
+    untested: 1,
+    rejected: 0,
+    sessionId: "7f1c0000-0000-0000-0000-000000000000",
+    error: null,
+  };
+  it("joins state with the saved file and adds rules and per-command advice", () => {
+    const r = report({
+      results: [
+        { command: "yarn lint", source: "checks", verdict: "denied" },
+        { command: "acme use dev", source: "doctor.commands", verdict: "denied" },
+        { command: "git status", source: "doctor.commands", verdict: "untested" },
+      ],
+    });
+    const page = describeDoctorPage(current, { hash: "h2", ranAt: "t2", report: r });
+    expect(page.current).toEqual(current);
+    expect(page.saved?.stale).toBe(false);
+    expect(page.saved?.unique.allow).toEqual([{ rule: "Bash(yarn lint:*)", commands: 1 }]);
+    expect(page.saved?.unique.deny).toEqual([{ rule: "Bash(acme use *)", commands: 1 }]);
+    expect(page.saved?.report.results.map((x) => x.advice)).toEqual([
+      ['add to .foreman/settings.json allow:  "Bash(yarn lint:*)"'],
+      ["denied by rule Bash(acme use *); a deny rule wins, an allow line cannot help"],
+      [],
+    ]);
+  });
+  it("marks a file from another hash stale, and copes with no file or no state", () => {
+    const page = describeDoctorPage(current, { hash: "h1", ranAt: "t1", report: report() });
+    expect(page.saved?.stale).toBe(true);
+    expect(describeDoctorPage(current, null)).toEqual({ current, saved: null });
+    expect(describeDoctorPage(null, null)).toEqual({ current: null, saved: null });
   });
 });
