@@ -2601,6 +2601,12 @@ describe("runOnce doctor", () => {
     await runOnce(c);
     expect(runs).toBe(1);
     expect((mem.get().doctor as { hash: string }).hash).toMatch(/^[0-9a-f]{64}$/);
+    await new Promise((r) => setTimeout(r, 0));
+    const saved = JSON.parse(readFileSync(join(c.stateDir, "doctor", "report.json"), "utf8"));
+    expect(saved).toMatchObject({
+      hash: (mem.get().doctor as { hash: string }).hash,
+      report: { passes: 1 },
+    });
     // The settings file changing is a new hash.
     const c2 = ctx({
       ...c,

@@ -27,6 +27,7 @@ import {
   realDoctor,
   repoSettingsText,
   scheduleDoctor,
+  writeDoctorReport,
 } from "./doctor.ts";
 import type { Exec } from "./exec.ts";
 import { realExec } from "./exec.ts";
@@ -1357,7 +1358,15 @@ export async function runOnce(ctx: Ctx): Promise<TickOutcome> {
       ctx.repo,
       ctx.readFile(join(PACKAGE_ROOT, "settings", "headless.json")) ?? "",
     );
-    if (scheduleDoctor({ state: ctx.state, hash, now: ctx.now, run: ctx.doctor }))
+    if (
+      scheduleDoctor({
+        state: ctx.state,
+        hash,
+        now: ctx.now,
+        run: ctx.doctor,
+        save: (r, ranAt) => writeDoctorReport(ctx.stateDir, { hash, ranAt, report: r }),
+      })
+    )
       log("info", "doctor started", { hash: hash.slice(0, 12) });
   }
   // Free `rateLimit` reads around the tick's two phases, so the page can say whether the hourly

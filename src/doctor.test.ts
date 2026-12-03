@@ -1608,6 +1608,36 @@ describe("scheduleDoctor", () => {
     await new Promise((r) => setTimeout(r, 0));
     expect(st.read()).toMatchObject({ hash: "h2", ranAt: "x", error: "boom" });
   });
+  it("hands the report to save on success, never on a superseded or failed run", async () => {
+    const st = store();
+    const saved: Array<{ r: DoctorReport; ranAt: string }> = [];
+    const save = (r: DoctorReport, ranAt: string) => saved.push({ r, ranAt });
+    const resolvers: Array<(r: DoctorReport) => void> = [];
+    const run = () =>
+      new Promise<DoctorReport>((r) => {
+        resolvers.push(r);
+      });
+    scheduleDoctor({ state: st, hash: "h1", now: () => "t1", run, save });
+    scheduleDoctor({ state: st, hash: "h2", now: () => "t2", run, save });
+    resolvers[0]?.(report());
+    await new Promise((r) => setTimeout(r, 0));
+    expect(saved).toEqual([]);
+    const ok = report({ results: [{ command: "a", source: "s", verdict: "allowed" }] });
+    resolvers[1]?.(ok);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(saved).toEqual([{ r: ok, ranAt: "t2" }]);
+    // A thrown run records the error in state and saves nothing.
+    scheduleDoctor({
+      state: st,
+      hash: "h3",
+      now: () => "t3",
+      run: () => Promise.reject(new Error("boom")),
+      save,
+    });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(st.read()).toMatchObject({ hash: "h3", error: "boom" });
+    expect(saved).toHaveLength(1);
+  });
 });
 
 describe("doctor report file", () => {

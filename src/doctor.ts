@@ -1170,6 +1170,8 @@ export function scheduleDoctor(o: {
   hash: string;
   now: () => string;
   run: () => Promise<DoctorReport>;
+  /** Receives the accepted report and its `ranAt`; absent, only the counts are kept. */
+  save?: (r: DoctorReport, ranAt: string) => void;
 }): boolean {
   if (o.state.get().doctor?.hash === o.hash) return false;
   const pending: DoctorState = {
@@ -1199,15 +1201,11 @@ export function scheduleDoctor(o: {
         log("info", "doctor interrupted; will retry on next start", { hash: o.hash.slice(0, 12) });
         return;
       }
+      const ranAt = o.now();
       o.state.patch({
-        doctor: {
-          ...pending,
-          ...summarize(r),
-          ranAt: o.now(),
-          sessionId: r.sessionId,
-          error: r.error,
-        },
+        doctor: { ...pending, ...summarize(r), ranAt, sessionId: r.sessionId, error: r.error },
       });
+      o.save?.(r, ranAt);
       log("info", "doctor finished", { ...summarize(r), error: r.error, sessionId: r.sessionId });
     },
     (err) => {
