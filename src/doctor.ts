@@ -23,7 +23,7 @@ import { log } from "./log.ts";
 import { writeSessionFiles } from "./prompts.ts";
 import { REPO_DIRNAME, type RepoConfig } from "./repo-config.ts";
 import { appendSession, readSessions, type SessionLogEntry } from "./sessions.ts";
-import type { DoctorState } from "./state-file.ts";
+import { type DoctorReportFile, DoctorReportFileSchema, type DoctorState } from "./state-file.ts";
 
 export type { DoctorState } from "./state-file.ts";
 
@@ -1130,6 +1130,28 @@ function untrust(cwd: string, claudeJson: string): void {
     writeFileSync(claudeJson, JSON.stringify(j, null, 2));
   } catch {
     // Not ours to repair; the stale entry is harmless.
+  }
+}
+
+/** Where the daemon keeps its last full doctor report; the page reads it, the CLI never writes it. */
+export function doctorReportPath(stateDir: string): string {
+  return join(stateDir, "doctor", "report.json");
+}
+
+export function writeDoctorReport(stateDir: string, file: DoctorReportFile): void {
+  mkdirSync(join(stateDir, "doctor"), { recursive: true });
+  writeFileSync(doctorReportPath(stateDir), `${JSON.stringify(file, null, 2)}\n`);
+}
+
+/** Null for a missing, unparsable or off-schema file: the page then says "no run yet". */
+export function readDoctorReport(stateDir: string): DoctorReportFile | null {
+  const p = doctorReportPath(stateDir);
+  if (!existsSync(p)) return null;
+  try {
+    const parsed = DoctorReportFileSchema.safeParse(JSON.parse(readFileSync(p, "utf8")));
+    return parsed.success ? parsed.data : null;
+  } catch {
+    return null;
   }
 }
 

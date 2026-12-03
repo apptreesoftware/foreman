@@ -344,6 +344,33 @@ export const ActivePhaseSchema = z.object({
 });
 export type ActivePhase = z.infer<typeof ActivePhaseSchema>;
 
+/** `doctor/report.json`: the daemon's last full doctor report, keyed by the hash it ran under. */
+export const DoctorReportFileSchema = z.object({
+  hash: z.string(),
+  ranAt: z.string(),
+  report: z.object({
+    sessionId: z.string().nullable(),
+    durationMinutes: z.number(),
+    costUsd: z.number(),
+    turns: z.number().int().optional(),
+    results: z.array(
+      z.object({
+        command: z.string(),
+        source: z.string(),
+        verdict: z.enum(["allowed", "denied", "untested"]),
+      }),
+    ),
+    rejected: z.array(z.object({ command: z.string(), source: z.string(), reason: z.string() })),
+    unexpected: z.array(z.string()),
+    error: z.string().nullable(),
+    interrupted: z.boolean(),
+    passes: z.number().int(),
+    allow: z.array(z.string()),
+    deny: z.array(z.string()),
+  }),
+});
+export type DoctorReportFile = z.infer<typeof DoctorReportFileSchema>;
+
 export const ForemanStateSchema = z.object({
   version: z.literal(1),
   pid: z.number().int(),

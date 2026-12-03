@@ -15,11 +15,13 @@ import {
   doctorArgs,
   doctorHash,
   doctorPrompt,
+  doctorReportPath,
   doctorStateLine,
   EXPANSION_ADVICE,
   exitCodeFor,
   matchingRule,
   NEVER_STUBBED,
+  readDoctorReport,
   rejectReason,
   renderReport,
   renderUnique,
@@ -32,6 +34,7 @@ import {
   summarize,
   UNSTUBBED_CODE_ADVICE,
   uniqueRules,
+  writeDoctorReport,
   writeStubs,
 } from "./doctor.ts";
 import { realExec } from "./exec.ts";
@@ -1604,5 +1607,28 @@ describe("scheduleDoctor", () => {
     expect(scheduleDoctor({ state: st, hash: "h2", now: () => "x", run: boom })).toBe(true);
     await new Promise((r) => setTimeout(r, 0));
     expect(st.read()).toMatchObject({ hash: "h2", ranAt: "x", error: "boom" });
+  });
+});
+
+describe("doctor report file", () => {
+  it("round-trips a report with its hash and time", () => {
+    const dir = mkdtempSync(join(tmpdir(), "tt-doctor-file-"));
+    const r = report({ results: [{ command: "yarn lint", source: "checks", verdict: "denied" }] });
+    writeDoctorReport(dir, { hash: "h1", ranAt: "2026-12-02T10:00:00.000Z", report: r });
+    expect(doctorReportPath(dir)).toBe(join(dir, "doctor", "report.json"));
+    expect(readDoctorReport(dir)).toEqual({
+      hash: "h1",
+      ranAt: "2026-12-02T10:00:00.000Z",
+      report: r,
+    });
+  });
+  it("reads null when the file is missing, unparsable or off-schema", () => {
+    const dir = mkdtempSync(join(tmpdir(), "tt-doctor-file-"));
+    expect(readDoctorReport(dir)).toBeNull();
+    mkdirSync(join(dir, "doctor"), { recursive: true });
+    writeFileSync(doctorReportPath(dir), "{not json");
+    expect(readDoctorReport(dir)).toBeNull();
+    writeFileSync(doctorReportPath(dir), JSON.stringify({ hash: "h", ranAt: "t", report: {} }));
+    expect(readDoctorReport(dir)).toBeNull();
   });
 });
