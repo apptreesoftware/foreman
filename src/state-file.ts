@@ -344,7 +344,11 @@ export const ActivePhaseSchema = z.object({
 });
 export type ActivePhase = z.infer<typeof ActivePhaseSchema>;
 
-/** `doctor/report.json`: the daemon's last full doctor report, keyed by the hash it ran under. */
+/**
+ * `doctor/report.json`: the daemon's last full doctor report, keyed by the hash it ran under. The
+ * `report` shape mirrors `DoctorReport` in doctor.ts by hand (importing it would be a cycle): a
+ * field added there must be added here too, or zod strips it on the way to the page.
+ */
 export const DoctorReportFileSchema = z.object({
   hash: z.string(),
   ranAt: z.string(),

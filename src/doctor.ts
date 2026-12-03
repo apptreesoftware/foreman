@@ -504,6 +504,7 @@ export function matchingRule(command: string, rules: string[]): string | null {
   return null;
 }
 
+/** Keep in step with `DoctorReportFileSchema` in state-file.ts, which persists this shape. */
 export interface DoctorReport {
   /** The probe session's id; null when no session ran (nothing to test, or it failed to start). */
   sessionId: string | null;

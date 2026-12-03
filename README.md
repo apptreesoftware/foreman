@@ -601,7 +601,10 @@ repository's `.claude/settings.json` like a builder does, and no MCP servers.
 
 The daemon runs the same probe in the background at start and whenever `.foreman/settings.json`,
 `doctor` or `checks` change in the clone, and shows the result as one line in `status`
-and `next` and a banner on the page. It never gates a claim. The run is logged to `sessions.log`
+and `next` and a banner on the page. The banner links to the page's Doctor tab, which shows
+the run in full: the allow lines to add first, then every command with its verdict, source and
+advice. The full report is kept at `~/.foreman/<name>/doctor/report.json`; a manual `foreman doctor`
+never writes it, so the tab and the banner always describe the same daemon run. It never gates a claim. The run is logged to `sessions.log`
 as role `doctor` and counts against the daily cap. The result survives a restart; a run cut short
 by a stop is retried. While a run is in flight and the inputs change again, the earlier result is
 discarded. A dry-run daemon never starts one. `doctor`, `checks` and the rest of `config.json`
