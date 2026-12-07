@@ -141,6 +141,13 @@ export function lastActivityAt(comments: Comment[]): string | null {
   );
 }
 
+/** When the plan was applied to this epic: the phase's start. Null when it never was. */
+export function planAppliedAt(comments: Comment[]): string | null {
+  return (
+    comments.find((c) => c.body.trim().startsWith("plan applied by foreman@"))?.createdAt ?? null
+  );
+}
+
 export function planApplied(comments: Comment[]): boolean {
   return comments.some((c) => c.body.trim().startsWith("plan applied by foreman@"));
 }
