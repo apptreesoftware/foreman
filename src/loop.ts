@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { cp } from "node:fs/promises";
 import { join } from "node:path";
+import { artifactIndex, readArchivedPrs } from "./artifacts.ts";
 import { describeBoard } from "./board.ts";
 import { ensurePlanLabels } from "./bootstrap/labels.ts";
 import { budgetUpdate } from "./budget.ts";
@@ -32,7 +33,7 @@ import { appendFeed, type FeedEntry } from "./feed.ts";
 import { effortOf, type GitHubApi, modelOf, phaseOf } from "./github.ts";
 import type { HookName, HookResult } from "./hooks.ts";
 import { fileHookLog, parseSessionEnv, runHook } from "./hooks.ts";
-import { fmt, openClaim, parseClaim } from "./ledger.ts";
+import { fmt, openClaim, parseClaim, planAppliedAt } from "./ledger.ts";
 import { log } from "./log.ts";
 import { createNotifier, type NotifyPort, noopNotify } from "./notify.ts";
 import {
@@ -1195,7 +1196,17 @@ export async function execute(
         await gh.assign(action.epic, ctx.login);
         if (issue.status !== "In Progress") await setStatus(ctx, issue, "In Progress");
       }
-      await runRole(ctx, { issue, role, pr: null, round: 1, resumeSessionId: null, notes: "" });
+      // The phase-closer cites the validator's archived artifacts but cannot list them itself:
+      // the archive is outside its worktree, Bash there is denied and there is no Glob tool.
+      const notes =
+        action.type === "phase_close"
+          ? artifactIndex(
+              ctx.artifactsDir,
+              readArchivedPrs(ctx.artifactsDir),
+              planAppliedAt(issue.comments),
+            )
+          : "";
+      await runRole(ctx, { issue, role, pr: null, round: 1, resumeSessionId: null, notes });
       return "stop";
     }
     case "merge_plan":

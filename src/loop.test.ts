@@ -776,6 +776,30 @@ describe("execute", () => {
     expect(calls).toContain("setStatus PVTI_200 In Review");
     expect(calls).toContain("addLabels issue 200 needs-owner");
   });
+  it("phase_close hands the phase-closer an index of the artifacts archived during the phase", async () => {
+    const tmp = await mkdtemp(join(tmpdir(), "tt-index-"));
+    const artifactsDir = join(tmp, "artifacts");
+    await mkdir(join(artifactsDir, "652"), { recursive: true });
+    await writeFile(join(artifactsDir, "652", "01-card.png"), "png");
+    const { gh } = fakeGh([
+      issue({
+        number: 200,
+        labels: ["epic", "phase:2", "plan-approved"],
+        comments: [comment("plan applied by foreman@mac-a", hoursAgo(5))],
+      }),
+    ]);
+    const prompts: string[] = [];
+    const inner = okSpawn({ outcome: "phase_closed", pr: null, notes: "review issue #55" });
+    const spawn: Spawner = (cmd, args, opts) => {
+      prompts.push(opts.input);
+      return inner(cmd, args, opts);
+    };
+    await execute({ type: "phase_close", epic: 200 }, { ...ctx({ gh, spawn }), artifactsDir });
+    await rm(tmp, { recursive: true, force: true });
+    const prompt = prompts.join("\n");
+    expect(prompt).toContain("- #652: 01-card.png");
+    expect(prompt).toContain(`${artifactsDir}/<pr>/<file>`);
+  });
   it("merge_plan squash-merges the plan PR and goes on to apply it in the same tick", async () => {
     const { gh, calls } = fakeGh([
       issue({ number: 200, labels: ["epic", "phase:2", "plan-approved"] }),
