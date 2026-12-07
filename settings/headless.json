@@ -35,6 +35,7 @@
       "Bash(ls *)",
       "Bash(echo *)",
       "Bash(tail *)",
+      "Bash(tee *)",
       "Bash(head *)",
       "Bash(grep *)",
       "Bash(wc *)",
