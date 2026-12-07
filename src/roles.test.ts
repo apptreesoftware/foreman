@@ -34,6 +34,23 @@ describe("role prompts", () => {
         expect(text, `${r} must not claim ${o}`).not.toContain(`\`${o}\``);
     }
   });
+  it("says an ended turn ends the session, so long commands are waited on in the foreground", () => {
+    expect(groundRules).toContain("Ending your turn ends the session");
+    expect(groundRules).toContain("never put the wait itself in the background");
+  });
+  /**
+   * `dontAsk` refuses shell expansion and loops whatever the allow list says, so the wait recipe
+   * is a plain `sleep; tail` on a log the session wrote with `tee` inside its worktree. The
+   * first version used `for i in $(seq 54); do …; done`, which `foreman doctor` showed denied.
+   */
+  it("gives a wait recipe with no loop and no shell expansion", () => {
+    const line = groundRules.split("\n").find((l) => l.startsWith("- A longer command")) ?? "";
+    expect(line).toContain("`sleep 540; tail -5 <log>`");
+    expect(line).toContain("`<command> 2>&1 | tee <log>`");
+    const commands = [...line.matchAll(/`([^`]+)`/g)].map((m) => m[1] ?? "");
+    for (const c of commands.filter((c) => c.includes("<log>")))
+      expect(c, c).not.toMatch(/\$|\bfor\b|\bwhile\b|\bdone\b/);
+  });
   it("shares the hard rules", () => {
     expect(groundRules).toContain("Never merge");
     expect(groundRules).toContain("target branch (`{{targetBranch}}`)");
