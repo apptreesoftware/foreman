@@ -34,22 +34,22 @@ describe("role prompts", () => {
         expect(text, `${r} must not claim ${o}`).not.toContain(`\`${o}\``);
     }
   });
-  it("says an ended turn ends the session, so long commands are waited on in the foreground", () => {
-    expect(groundRules).toContain("Ending your turn ends the session");
-    expect(groundRules).toContain("never put the wait itself in the background");
-  });
   /**
-   * `dontAsk` refuses shell expansion and loops whatever the allow list says, so the wait recipe
-   * is a plain `sleep; tail` on a log the session wrote with `tee` inside its worktree. The
-   * first version used `for i in $(seq 54); do …; done`, which `foreman doctor` showed denied.
+   * Claude Code 2.1.337, probed headless with the foreman's flags: a foreground `sleep 540; …` is
+   * blocked outright; a session that ends its turn with only a background command running is made
+   * to return an outcome at once (it then wakes on completion and returns again, and the foreman
+   * reads the last one); with a `Monitor` on the log it ends its turn without returning and wakes
+   * when the command finishes. A Monitor command with `$` in it is denied under `dontAsk`.
    */
-  it("gives a wait recipe with no loop and no shell expansion", () => {
+  it("waits on a long command with a Monitor on a tee'd log, never a foreground sleep", () => {
     const line = groundRules.split("\n").find((l) => l.startsWith("- A longer command")) ?? "";
-    expect(line).toContain("`sleep 540; tail -5 <log>`");
     expect(line).toContain("`<command> 2>&1 | tee <log>`");
+    expect(line).toContain("`until grep -qE '<finished pattern>' <log>; do sleep 5; done`");
+    expect(line).toContain("Never `sleep` in the foreground");
     const commands = [...line.matchAll(/`([^`]+)`/g)].map((m) => m[1] ?? "");
-    for (const c of commands.filter((c) => c.includes("<log>")))
-      expect(c, c).not.toMatch(/\$|\bfor\b|\bwhile\b|\bdone\b/);
+    for (const c of commands.filter((c) => c.includes("<log>"))) expect(c, c).not.toContain("$");
+    expect(groundRules).toContain("the last outcome you return is the one the foreman reads");
+    expect(groundRules).not.toContain("sleep 540");
   });
   it("shares the hard rules", () => {
     expect(groundRules).toContain("Never merge");
