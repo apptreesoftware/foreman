@@ -1,9 +1,12 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { readBaseSettings } from "./prompts.ts";
+import { PACKAGE_ROOT, readBaseSettings } from "./prompts.ts";
 
 const settings = readBaseSettings();
 const allow = settings.permissions.allow;
 const deny = settings.permissions.deny;
+const groundRules = readFileSync(join(PACKAGE_ROOT, "roles", "ground-rules.md"), "utf8");
 
 describe("settings/headless.json, the base headless allowlist", () => {
   it("enables project MCP servers for headless sessions", () => {
@@ -75,6 +78,16 @@ describe("settings/headless.json, the base headless allowlist", () => {
       "Bash(git branch -D master*)",
     ])
       expect(deny, rule).toContain(rule);
+  });
+  /**
+   * The ground rules send output that must be kept through `tee <file>`, because a `>` redirect is
+   * denied whatever the allow list says. Without this rule `tee` is denied too, so the one way the
+   * prompt offers is shut. Claude Code still checks the path `tee` writes, so it stays inside the
+   * worktree like the Write tool.
+   */
+  it("allows tee, the form the ground rules give for keeping output", () => {
+    expect(allow).toContain("Bash(tee *)");
+    expect(groundRules).toContain("pipe through `tee <file>`");
   });
   /** Every role writes `.gh-body.md` and must remove it; nothing broader under `rm` is allowed. */
   it("allows exactly `rm .gh-body.md` and no other rm", () => {
