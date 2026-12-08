@@ -12,6 +12,21 @@ export const PlanIssuesSchema = z.object({
       labels: z.array(z.string()),
     }),
   ),
+  /**
+   * What only the owner can supply before any task can succeed. Each becomes a `needs-owner`
+   * issue that holds the epic's tasks until it is closed. `check`, when given, is a shell
+   * command run in the clone each tick; exit 0 closes the issue. Optional so that every plan
+   * written before this existed still parses to the same value.
+   */
+  prerequisites: z
+    .array(
+      z.object({
+        title: z.string().min(1),
+        body: z.string().min(1),
+        check: z.string().min(1).optional(),
+      }),
+    )
+    .optional(),
 });
 export type PlanIssues = z.infer<typeof PlanIssuesSchema>;
 
