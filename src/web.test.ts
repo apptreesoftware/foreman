@@ -682,6 +682,10 @@ describe("web.html", () => {
     for (const id of ["tick", "recent", "phases", "owner"])
       expect(html).not.toContain(`id="${id}"`);
   });
+  it("lists the remembered active phase first on the Board, tagged Active", () => {
+    expect(html).toContain("r.activePhase");
+    expect(html).toContain('<span class="tag acc">Active</span>');
+  });
   it("groups Needs you by the action the owner takes, in order", () => {
     const at = [
       "Approve a plan",

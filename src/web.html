@@ -719,7 +719,9 @@
   }
   function renderBoard(r) {
     const all = r.board?.issues ?? [];
-    const groups = r.board?.groups ?? [];
+    // The remembered active phase goes first; every other group keeps the tick's order.
+    const activeKey = r.activePhase ? `epic:${r.activePhase.epic}` : null;
+    const groups = [...(r.board?.groups ?? [])].sort((a, b) => (b.key === activeKey) - (a.key === activeKey));
     const phases = new Map((r.board?.phases ?? []).map((p) => [p.epic, p]));
     const pipeline = new Map((r.board?.pipeline ?? []).map((p) => [p.issue, p]));
     const claim = (r.lastPlan ?? []).map((a) => /^claim#(\d+)$/.exec(a)).find(Boolean);
@@ -739,7 +741,7 @@
       const facts = p
         ? `<span class="mini"><span class="b"><i style="width:${p.tasksTotal ? Math.round((p.tasksDone / p.tasksTotal) * 100) : 0}%"></i></span>${p.tasksDone} of ${p.tasksTotal} done</span><span>${usd(p.spendUsd)} · ${p.sessions} sessions</span><span>${p.medianMergeMinutes === null ? "no merge yet" : `median ${mins(p.medianMergeMinutes)} claim→merge`}</span>`
         : rows.length ? `<span>${rows.length} open</span>` : "<span>no tasks yet</span>";
-      const head = `<div class="eph"><div>${g.phase !== null ? `<div class="k">Phase ${esc(g.phase)}</div>` : ""}<div class="t">${g.epic !== null ? `<span class="num">${link("issues", g.epic)}</span>` : ""}${esc(g.title)}</div></div><div class="right">${stateLabel ? `<span class="tag ${stateCls}">${esc(stateLabel)}</span>` : ""}${g.paused ? '<span class="tag warn">Paused</span>' : ""}${g.kind === "epic" ? ownerButton(g.epic, g.paused ? "unpause" : "pause") : ""}</div><div class="facts">${facts}</div></div>`;
+      const head = `<div class="eph"><div>${g.phase !== null ? `<div class="k">Phase ${esc(g.phase)}</div>` : ""}<div class="t">${g.epic !== null ? `<span class="num">${link("issues", g.epic)}</span>` : ""}${esc(g.title)}</div></div><div class="right">${g.key === activeKey ? '<span class="tag acc">Active</span>' : ""}${stateLabel ? `<span class="tag ${stateCls}">${esc(stateLabel)}</span>` : ""}${g.paused ? '<span class="tag warn">Paused</span>' : ""}${g.kind === "epic" ? ownerButton(g.epic, g.paused ? "unpause" : "pause") : ""}</div><div class="facts">${facts}</div></div>`;
       const table = rows.length
         ? `<div class="tk head"><span>Issue</span><span>Status</span><span>PR</span><span>Model</span><span>Effort</span></div>${rows.map((i) => {
             const labels = i.labels.map((l) => `<span class="lbl-chip${l === "blocked" ? " bad" : ""}">${esc(l)}</span>`).join("");
