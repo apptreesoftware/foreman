@@ -30,6 +30,26 @@ describe("buildCandidates", () => {
         .sort((a, b) => a - b),
     ).toEqual([5, 10, 15]);
   });
+  it("holds every task of an epic that has an open prerequisite", () => {
+    const prerequisite = (over: Parameters<typeof issue>[0]) =>
+      issue({
+        title: "Credentials file",
+        body: "Put it in the clone.\n\nPrerequisite for: #1",
+        labels: ["needs-owner", "prerequisite"],
+        status: "Backlog",
+        ...over,
+      });
+    const other = "## Depends on\nNone\n\n## Spec\ndocs/x.md\n\nParent epic: #2";
+    const tasks = [issue({ number: 40 }), issue({ number: 41, body: other })];
+    const open = snapshot({ issues: [...tasks, prerequisite({ number: 42 })] });
+    expect(buildCandidates(open).map((c) => c.issue)).toEqual([41]);
+    const closed = snapshot({ issues: [...tasks, prerequisite({ number: 42, state: "CLOSED" })] });
+    expect(
+      buildCandidates(closed)
+        .map((c) => c.issue)
+        .sort((a, b) => a - b),
+    ).toEqual([40, 41]);
+  });
   it("ignores an issue whose body has no `Parent epic:` line", () => {
     const s = snapshot({
       issues: [
