@@ -120,6 +120,33 @@
   .doing .x { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
   .doing .ago { margin-left: auto; color: var(--ink-3); font-size: 12.5px; white-space: nowrap; }
   .doing .said { color: var(--ink-2); font-style: italic; }
+  /* Phase strip: the running task's phase at the foot of the Now card; the drawer lists its tasks. */
+  .ph { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
+  .ph-strip { display: grid; grid-template-columns: auto minmax(120px, 1fr) auto auto; gap: 14px; align-items: center; }
+  .ph-name { font-weight: 600; font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .ph-name .k { color: var(--ink-3); font-weight: 500; margin-right: 6px; }
+  .ph-bar { display: flex; gap: 2px; height: 7px; border-radius: 99px; background: var(--sunk); overflow: hidden; }
+  .ph-bar i { display: block; height: 100%; }
+  .ph-bar .seg-done { background: var(--ok); } .ph-bar .seg-rev { background: var(--violet-st); } .ph-bar .seg-prog { background: var(--warn); }
+  .ph-cnt { color: var(--ink-2); font-size: 13px; white-space: nowrap; }
+  .ph-cnt b { font: 650 15px/1 var(--sans); color: var(--ink); font-variant-numeric: tabular-nums; }
+  .ph-tog { font: 600 12.5px var(--sans); color: var(--accent); background: none; border: 0; padding: 4px 2px; }
+  .ph-tog:hover { text-decoration: underline; }
+  .ph-drawer { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; margin-top: 14px; }
+  .ph-h { display: flex; align-items: baseline; gap: 8px; font-weight: 600; font-size: 13px; margin-bottom: 4px; }
+  .ph-h small { color: var(--ink-3); font-weight: 500; }
+  .ph-row { display: grid; grid-template-columns: 18px 46px minmax(0, 1fr) auto; gap: 8px; align-items: center; padding: 6px 0; font-size: 13.5px; }
+  .ph-row + .ph-row { border-top: 1px solid color-mix(in srgb, var(--line) 60%, transparent); }
+  .ph-row .n { color: var(--ink-3); font-variant-numeric: tabular-nums; }
+  .ph-row .x { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  .ph-row.done .x { color: var(--ink-3); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--ink-3) 50%, transparent); }
+  .ph-row.cur { background: var(--accent-soft); margin: 0 -10px; padding: 6px 10px; border-radius: 8px; border-top-color: transparent; }
+  .ph-row.cur + .ph-row { border-top-color: transparent; }
+  .ph-row.cur .x { font-weight: 600; }
+  .ph-ck { width: 16px; height: 16px; border-radius: 50%; display: grid; place-items: center; font-size: 10px; font-weight: 700; border: 2px solid var(--line); }
+  .ph-ck.ok { background: var(--ok); border-color: var(--ok); color: #fff; }
+  .ph-ck.cur { border-color: var(--act, var(--accent)); background: var(--surface); box-shadow: 0 0 0 3px var(--accent-soft); animation: pulse 1.6s ease-in-out infinite; }
+  @media (prefers-reduced-motion: reduce) { .ph-ck.cur { animation: none; } }
 
   /* Pipeline: the track column and the tag column have fixed widths, so every card's dots sit at
      the same x. Below 760px of pipeline width the track takes its own row under the title. That
@@ -148,6 +175,10 @@
   @keyframes pulse { 50% { opacity: .55; } }
   @media (prefers-reduced-motion: reduce) { .track .active .d { animation: none; } }
   @container shell (max-width: 1044px) {
+    .ph-strip { grid-template-columns: minmax(0, 1fr) auto; }
+    .ph-strip .ph-bar { grid-column: 1; grid-row: 2; }
+    .ph-strip .ph-tog { grid-column: 2; grid-row: 2; justify-self: end; }
+    .ph-drawer { grid-template-columns: minmax(0, 1fr); gap: 14px; }
     .pi { grid-template-columns: minmax(0, 1fr) auto; column-gap: 14px; }
     .pi .ttl { grid-column: 1; grid-row: 1; }
     .pi .tags { grid-column: 2; grid-row: 1; max-width: 160px; }
@@ -493,7 +524,43 @@
       <div class="meta">${c.pr ? `<span>${link("pull", c.pr, `PR #${c.pr}`)}</span>` : ""}${a?.model ? `<span>${esc(a.model)}</span>` : ""}<span class="mono">${esc(c.branch)}</span><span class="mono muted">session ${esc(c.sessionId.slice(0, 8))}${c.childPid ? ` · child ${esc(c.childPid)}` : ""}</span></div>
       <div class="prog"><i style="width:${pct}%"></i></div>
       <div class="prog-l"><span>Started ${t(c.startedAt)}</span><span>${mins(c.elapsedMinutes)} of ${c.limitMinutes}m</span><span>Deadline ${hm(c.deadlineAt)}</span></div>
-      <div class="stats">${stat(a ? a.turns : "–", "turns")}${stat(tokens === null ? "–" : k(tokens), "tokens")}${stat(a?.rateLimit ? `${Math.round(a.rateLimit.fiveHour * 100)}%` : "–", "5h window")}${stat(a?.rateLimit ? `${Math.round(a.rateLimit.sevenDay * 100)}%` : "–", "7d window")}</div>${doing}`;
+      <div class="stats">${stat(a ? a.turns : "–", "turns")}${stat(tokens === null ? "–" : k(tokens), "tokens")}${stat(a?.rateLimit ? `${Math.round(a.rateLimit.fiveHour * 100)}%` : "–", "5h window")}${stat(a?.rateLimit ? `${Math.round(a.rateLimit.sevenDay * 100)}%` : "–", "7d window")}</div>${doing}${phaseStrip(r, c)}`;
+    const tog = $("phTog");
+    if (tog) tog.onclick = () => { try { localStorage.setItem(DRAWER_KEY, drawerOpen() ? "0" : "1"); } catch {} renderNow(r); };
+  }
+
+  // The running task's phase: a strip at the foot of the Now card and a drawer of its tasks. The
+  // drawer's open state lives in localStorage because the poll re-renders the card every few seconds.
+  const DRAWER_KEY = "foreman.phaseDrawer";
+  const drawerOpen = () => { try { return localStorage.getItem(DRAWER_KEY) === "1"; } catch { return false; } };
+  function phaseStrip(r, c) {
+    // Builder, reviewer and validator sessions run on a task; planner and phase-closer on the epic.
+    const p = (r.board?.phases ?? []).find((p) => p.epic === c.issue || p.tasks.some((t) => t.issue === c.issue));
+    if (!p || !p.tasksTotal) return "";
+    const byIssue = new Map((r.board?.issues ?? []).map((i) => [i.issue, i]));
+    const isCur = (t) => t.issue === c.issue;
+    const open = p.tasks.filter((t) => !t.closed);
+    const done = p.tasks.filter((t) => t.closed);
+    // Each task counts in one segment at most; the running task is amber whatever its board status says.
+    const rev = open.filter((t) => !isCur(t) && t.status === "In Review").length;
+    const prog = open.filter((t) => isCur(t) || t.status === "In Progress").length;
+    const w = (n) => `${(n / p.tasksTotal) * 100}%`;
+    const pct = Math.round((p.tasksDone / p.tasksTotal) * 100);
+    const left = p.tasksTotal - p.tasksDone;
+    const isOpen = drawerOpen();
+    const doneRow = (t) => `<div class="ph-row done"><span class="ph-ck ok">✓</span><span class="n">${link("issues", t.issue)}</span><span class="x">${esc(t.title)}</span><span></span></div>`;
+    const openRow = (t) => {
+      const i = byIssue.get(t.issue);
+      const right = isCur(t) ? '<span class="tag acc">running now</span>'
+        : i?.openDependsOn?.length ? `<span class="lbl-chip bad">waits on #${i.openDependsOn.map(esc).join(", #")}</span>`
+        : t.status ? `<span class="st ${STATUS_CLASS[t.status] ?? ""}">${esc(t.status)}${i?.pr ? ` · ${link("pull", i.pr, `PR #${i.pr}`)}` : ""}</span>`
+        : '<span class="st off">Off board</span>';
+      return `<div class="ph-row${isCur(t) ? " cur" : ""}"><span class="ph-ck${isCur(t) ? " cur" : ""}"></span><span class="n">${link("issues", t.issue)}</span><span class="x">${esc(t.title)}</span>${right}</div>`;
+    };
+    const drawer = isOpen
+      ? `<div class="ph-drawer"><div><div class="ph-h">Remaining<small>${open.length}</small></div>${open.map(openRow).join("") || '<div class="muted">nothing left</div>'}</div><div><div class="ph-h">Done<small>${done.length}</small></div>${done.map(doneRow).join("") || '<div class="muted">none yet</div>'}</div></div>`
+      : "";
+    return `<div class="ph"><div class="ph-strip"><span class="ph-name"><span class="k">Phase ${esc(p.phase)}</span>${link("issues", p.epic)} ${esc(p.title)}</span><div class="ph-bar"><i class="seg-done" style="width:${w(p.tasksDone)}"></i><i class="seg-rev" style="width:${w(rev)}"></i><i class="seg-prog" style="width:${w(prog)}"></i></div><span class="ph-cnt"><b>${pct}%</b> · ${p.tasksDone} of ${p.tasksTotal} done · ${left} left</span><button class="ph-tog" type="button" id="phTog">${isOpen ? "Hide tasks ▴" : "Show tasks ▾"}</button></div>${drawer}</div>`;
   }
 
   const STAGES = [["build", "Build"], ["review", "Review"], ["validate", "Validate"], ["ci", "CI"], ["merge", "Merge"]];

@@ -682,6 +682,16 @@ describe("web.html", () => {
     for (const id of ["tick", "recent", "phases", "owner"])
       expect(html).not.toContain(`id="${id}"`);
   });
+  it("shows the running task's phase at the foot of the Now card, with a remembered drawer", () => {
+    expect(html).toContain("foreman.phaseDrawer");
+    expect(html).toContain("tasks.some((t) => t.issue === c.issue)");
+    expect(html).toContain("Show tasks ▾");
+    expect(html).toContain("Hide tasks ▴");
+    expect(html).toContain("running now");
+    expect(html).toContain("waits on #");
+    expect(html).toContain(">Remaining<");
+    expect(html).toContain(">Done<");
+  });
   it("lists the remembered active phase first on the Board, tagged Active", () => {
     expect(html).toContain("r.activePhase");
     expect(html).toContain('<span class="tag acc">Active</span>');
