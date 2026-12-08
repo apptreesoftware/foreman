@@ -109,6 +109,7 @@ git commit -m "feat(board): keep sub-issue titles for closed phase tasks"
 - `it("keeps the remembered phase when the running issue has no epic")`: current issue in group `none` → prev.
 - `it("clears it when the epic is no longer an open epic group")`: prev epic 140, groups lack `epic:140` → null.
 - `it("returns prev when there is no board")`: board null → prev.
+- `it("sets the epic itself when a planner or phase-closer session runs on it")`: current `{ issue: 140, ... }` where 140 is the epic of group `epic:140` (epic sessions run on the epic number) → `{ epic: 140, issue: 140, at }`.
 
 `src/state-file.test.ts`: a state object without `activePhase` parses with `activePhase === null`; `initialState({ ..., activePhase: { epic: 1, issue: 2, at: "x" } })` keeps it.
 `src/status.test.ts`: `describeStatus` with stored `activePhase` returns it as `report.activePhase`; without, `null`.
@@ -120,7 +121,7 @@ Expected: FAIL (module/field missing).
 
 - [ ] **Step 3: Implement**
 
-`nextActivePhase`: return `prev` when `board` is null. With `current`, find its `group` in `board.issues`; when that key is a group of kind `epic`, the candidate is `{ epic, issue: current.issue, at: current.startedAt }`, else `prev`. Then return null when the candidate's epic has no `kind === "epic"` group in `board.groups`.
+`nextActivePhase`: return `prev` when `board` is null. With `current`, first check whether `current.issue` is itself the epic of a `kind === "epic"` group (planner and phase-closer sessions run on the epic); otherwise find its `group` in `board.issues`; when that key is a group of kind `epic`, the candidate is `{ epic, issue: current.issue, at: current.startedAt }`, else `prev`. Then return null when the candidate's epic has no `kind === "epic"` group in `board.groups`.
 Wire-up: `loop.ts:1357` patches `activePhase: nextActivePhase(ctx.state.get().activePhase, board, ctx.state.get().current)` alongside `board` (only when `ctx.state` is set). At session start, after `setCurrent({})`, patch `activePhase: nextActivePhase(state.activePhase, state.board, current)`. `daemon.ts` passes `activePhase: previous?.activePhase ?? null`. `describeStatus` returns `activePhase: s?.activePhase ?? null`.
 
 - [ ] **Step 4: Run all checks**
@@ -203,7 +204,7 @@ Expected: FAIL.
 
 - [ ] **Step 3: Implement `phaseStrip(r, c)` in `src/web.html`, appended to the card HTML in `renderNow`**
 
-- Phase: `(r.board?.phases ?? []).find((p) => p.tasks.some((t) => t.issue === c.issue))`; none → empty string (no strip).
+- Phase: `(r.board?.phases ?? []).find((p) => p.epic === c.issue || p.tasks.some((t) => t.issue === c.issue))`; none → empty string (no strip). For an epic session (phase-closer) no row is `running now` and amber counts only open `In Progress` tasks.
 - Strip (mockup option A): `Phase <n>` label, epic link + `esc(title)`, bar, copy per Global Constraints, toggle button.
 - Bar widths as fractions of `tasksTotal`: green = `tasksDone`; violet = open tasks with status `In Review`, excluding the running issue; amber = the running issue plus open `In Progress` tasks other than it. Each task counts in at most one segment.
 - Drawer when `localStorage.getItem("foreman.phaseDrawer") === "1"`: `Remaining` = open tasks by issue number; running issue row highlighted with `running now` regardless of status; others show the Board's status dot (`.st` + `STATUS_CLASS`), ` · PR #n` link when `board.issues` has a `pr`, and the red `waits on #…` chip when `openDependsOn` is non-empty. `Done` = closed tasks by issue number, check mark, struck-through title.
