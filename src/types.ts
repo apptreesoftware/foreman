@@ -93,6 +93,8 @@ export interface Snapshot {
    * Never worked; read only to tell the owner why a task or plan PR goes nowhere. Absent is none.
    */
   offTargetPRs?: PullRequest[];
+  /** Open draft PRs, any base branch. Display only: never worked, never paired. Absent is none. */
+  draftPRs?: PullRequest[];
 }
 
 export type Action =

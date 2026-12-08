@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { SessionLogEntry } from "./sessions.ts";
-import { CAP_CHOICES, initialState, MODEL_CHOICES } from "./state-file.ts";
+import { BoardSchema, CAP_CHOICES, initialState, MODEL_CHOICES } from "./state-file.ts";
 import { describeStatus, formatStatus, type StatusInput } from "./status.ts";
 import { emptyActivity } from "./stream.ts";
 import { pickTheme, THEMES } from "./theme.ts";
@@ -72,6 +72,23 @@ describe("describeStatus activePhase", () => {
       activePhase,
     );
     expect(describeStatus(input()).activePhase).toBeNull();
+  });
+});
+
+describe("describeStatus issuePrs", () => {
+  it("passes issuePrs through to the page", () => {
+    const issuePrs = { "1": { pr: 10, draft: false, open: true } };
+    const board = BoardSchema.parse({
+      at: now,
+      waiting: [],
+      pipeline: [],
+      explain: [],
+      prs: [],
+      issuePrs,
+    });
+    expect(describeStatus(input({ state: { ...state(), board } })).board?.issuePrs).toEqual(
+      issuePrs,
+    );
   });
 });
 
@@ -380,6 +397,7 @@ describe("live activity and board", () => {
       phases: [],
       issues,
       groups,
+      issuePrs: {},
       explain: [],
       prs: [],
     };
@@ -399,6 +417,7 @@ describe("live activity and board", () => {
       phases: [],
       issues: [],
       groups: [],
+      issuePrs: {},
       explain: [],
       prs: [],
     };
@@ -440,6 +459,7 @@ describe("live activity and board", () => {
       phases: [],
       issues: [],
       groups: [],
+      issuePrs: {},
       explain: [],
       prs: [],
     };
@@ -469,6 +489,7 @@ describe("live activity and board", () => {
       phases: [],
       issues: [],
       groups: [],
+      issuePrs: {},
       explain: [],
       prs: [],
     };
@@ -523,6 +544,7 @@ describe("live activity and board", () => {
       phases: [],
       issues: [],
       groups: [],
+      issuePrs: {},
       explain: [],
       prs: [],
     };
@@ -555,6 +577,7 @@ describe("live activity and board", () => {
       ],
       issues: [],
       groups: [],
+      issuePrs: {},
       explain: [],
       prs: [],
     };

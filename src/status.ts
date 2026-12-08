@@ -179,6 +179,7 @@ export function describeStatus(i: StatusInput): StatusReport {
           phases: stored?.phases ?? [],
           issues: stored?.issues ?? [],
           groups: stored?.groups ?? [],
+          issuePrs: stored?.issuePrs ?? {},
           explain: stored?.explain ?? [],
           prs: stored?.prs ?? [],
         }

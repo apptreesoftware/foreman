@@ -44,6 +44,7 @@ const board = (groups: BoardGroup[], issues: BoardIssue[]): Board => ({
   phases: [],
   issues,
   groups,
+  issuePrs: {},
   explain: [],
   prs: [],
 });

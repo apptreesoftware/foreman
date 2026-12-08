@@ -11,6 +11,7 @@ const board = (over: Partial<Board> = {}): Board => ({
   phases: [],
   issues: [],
   groups: [],
+  issuePrs: {},
   explain: [],
   prs: [],
   ...over,

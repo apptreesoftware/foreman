@@ -1533,6 +1533,16 @@ describe("runForever stop", () => {
 });
 
 describe("buildSnapshot", () => {
+  it("buildSnapshot keeps open draft PRs as draftPRs, out of prs", async () => {
+    const { gh } = fakeGh([]);
+    gh.listOpenPRs = async () => [
+      pr({ number: 10, issue: 1 }),
+      pr({ number: 12, issue: 2, isDraft: true }),
+    ];
+    const s = await buildSnapshot(ctx({ gh }));
+    expect(s.prs.map((p) => p.number)).toEqual([10]);
+    expect(s.draftPRs?.map((p) => p.number)).toEqual([12]);
+  });
   it("keeps only the PRs aimed at the target branch, and records the target", async () => {
     const { gh } = fakeGh([]);
     gh.listOpenPRs = async () => [

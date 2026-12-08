@@ -27,6 +27,20 @@ describe("describeBoard", () => {
     expect({ issues: b.issues, groups: b.groups }).toEqual(describeBoardIssues(s));
   });
 
+  it("describeBoard lists each issue's PR in issuePrs", () => {
+    const s = snapshot({ prs: [pr({ number: 11, issue: 1 })] });
+    const b = describeBoard(
+      s,
+      { host: "mac-a", preflight: null, stopPresent: false, todayCount: 0, cap: 20 },
+      {
+        sessions: [],
+        merges: [{ issue: 4, pr: 20, host: "mac-a", claimedAt: null, mergedAt: hoursAgo(1) }],
+        prLookup: { "5": 21 },
+      },
+    );
+    expect(Object.keys(b.issuePrs).sort()).toEqual(["1", "4", "5"]);
+  });
+
   it("folds the local session and merge logs into the phase card", () => {
     const s = snapshot({
       epics: [epic({ number: 10, phase: 1, taskNumbers: [1, 2] })],
@@ -110,6 +124,7 @@ describe("overlayCurrent", () => {
     phases: [],
     issues: [],
     groups: [],
+    issuePrs: {},
     explain: [],
     prs: [],
   };

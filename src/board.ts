@@ -1,4 +1,5 @@
 import { describeBoardIssues } from "./board-issues.ts";
+import { issuePrs } from "./issue-prs.ts";
 import { needsYouItems } from "./needs-you.ts";
 import { describeNext } from "./next.ts";
 import { ownerItems } from "./owner.ts";
@@ -14,6 +15,8 @@ import { describeWaiting, type WaitingInput } from "./waiting.ts";
 export interface BoardLogs {
   sessions: SessionLogEntry[];
   merges: MergeRecord[];
+  /** PRs the loop looked up and remembered (`state.json` `prLookup`); absent is none. */
+  prLookup?: Record<string, number | null>;
 }
 
 /** Everything the page shows between ticks, from the snapshot the planner already fetched. */
@@ -32,6 +35,7 @@ export function describeBoard(
     needsYou: needsYouItems(s),
     phases: phaseProgress(s, logs.sessions, logs.merges),
     ...describeBoardIssues(s),
+    issuePrs: issuePrs(s, logs.merges, logs.prLookup ?? {}),
     explain: next.explain,
     prs: next.prs,
   };

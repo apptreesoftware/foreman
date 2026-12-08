@@ -217,6 +217,15 @@ export type PhaseProgress = z.infer<typeof PhaseProgressSchema>;
  * One open issue as the Board tab lists it: every open non-epic issue in the snapshot, on the
  * project board or not (`status` null is "Off board"). Computed in the tick, so no extra reads.
  */
+/** An issue's PR as the page shows it: open (maybe a draft), or merged and remembered. */
+export const IssuePrSchema = z.object({
+  pr: z.number().int(),
+  draft: z.boolean(),
+  /** Open now; false for a PR known only from `merges.log` or a remembered lookup. */
+  open: z.boolean(),
+});
+export type IssuePr = z.infer<typeof IssuePrSchema>;
+
 export const BoardIssueSchema = z.object({
   issue: z.number().int(),
   title: z.string(),
@@ -277,6 +286,8 @@ export const BoardSchema = z.object({
   // Same: the Board tab's rows and headings.
   issues: z.array(BoardIssueSchema).default([]),
   groups: z.array(BoardGroupSchema).default([]),
+  // Same: issue number → its PR, for every surface that names an issue.
+  issuePrs: z.record(z.string(), IssuePrSchema).default({}),
   explain: z.array(z.string()),
   prs: z.array(
     z.object({

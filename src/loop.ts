@@ -251,7 +251,10 @@ export async function buildSnapshot(ctx: Ctx): Promise<Snapshot> {
   // A PR aimed at any other branch, or from a protected one, is not the foreman's: kept out of
   // `prs`, it is never paired with a task, reviewed, rebased, rerun or merged, and never moves the
   // idle fingerprint. It is kept aside only so the planner can say why its task goes nowhere.
-  const open = (await ctx.gh.listOpenPRs()).filter((p) => !p.isDraft);
+  const all = await ctx.gh.listOpenPRs();
+  const open = all.filter((p) => !p.isDraft);
+  // Drafts are only shown on the page beside their issue; nothing schedules on them.
+  const draftPRs = all.filter((p) => p.isDraft);
   const prs = open.filter((p) => workablePR(p, ctx.targetBranch));
   const offTargetPRs = open.filter((p) => !workablePR(p, ctx.targetBranch));
   const epics: Epic[] = [];
@@ -286,6 +289,7 @@ export async function buildSnapshot(ctx: Ctx): Promise<Snapshot> {
     branchLastCommitAt,
     targetBranch: ctx.targetBranch,
     offTargetPRs,
+    draftPRs,
   };
 }
 

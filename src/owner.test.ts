@@ -181,6 +181,7 @@ describe("applyOwnerActionToBoard", () => {
     phases: [],
     issues: [],
     groups: [],
+    issuePrs: {},
     explain: [],
     prs: [],
   };
