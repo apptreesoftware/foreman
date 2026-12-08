@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { comment, hoursAgo, issue } from "../test/helpers.ts";
 import {
+  CHECK_TIMEOUT_MS,
+  type CheckDeps,
   checkFmt,
   heldEpics,
   lastCheckFailure,
@@ -8,6 +10,7 @@ import {
   PREREQUISITE_LABEL,
   prerequisiteBody,
   prerequisiteFor,
+  runPrerequisiteChecks,
 } from "./prerequisites.ts";
 
 const prereq = (number: number, epic: number, over: Parameters<typeof issue>[0] = {}) =>
@@ -70,5 +73,87 @@ describe("check comments", () => {
       "prerequisite check failed on mac-a: exit 2",
     );
     expect(lastCheckFailure([comment("unrelated")])).toBeNull();
+  });
+});
+
+describe("runPrerequisiteChecks", () => {
+  const deps = (code: number, over: Partial<CheckDeps> = {}) => {
+    const calls: string[] = [];
+    const ran: Array<{ cmd: string; args: string[]; cwd?: string; timeoutMs?: number }> = [];
+    const d: CheckDeps = {
+      gh: {
+        comment: async (kind, n, body) => {
+          calls.push(`comment ${kind} ${n} ${body}`);
+        },
+        closeIssue: async (n) => {
+          calls.push(`closeIssue ${n}`);
+        },
+      },
+      exec: async (cmd, args, o) => {
+        ran.push({ cmd, args, cwd: o?.cwd, timeoutMs: o?.timeoutMs });
+        return { code, stdout: "", stderr: code === 0 ? "" : "line 1\nno such file\n" };
+      },
+      repoDir: "/clone",
+      host: "mac-a",
+      now: () => "2026-12-08T10:00:00Z",
+      dryRun: false,
+      planFor: async () => [
+        { title: "Prerequisite 30", check: "test -s a.yaml" },
+        { title: "Prerequisite 31" },
+      ],
+      ...over,
+    };
+    return { calls, ran, d };
+  };
+
+  it("runs the plan's command in the clone and closes the issue on exit 0", async () => {
+    const { d, calls, ran } = deps(0);
+    const closed = await runPrerequisiteChecks([prereq(30, 12), prereq(31, 12)], d);
+    expect(ran).toEqual([
+      { cmd: "sh", args: ["-c", "test -s a.yaml"], cwd: "/clone", timeoutMs: CHECK_TIMEOUT_MS },
+    ]);
+    expect(calls).toEqual([
+      "comment issue 30 prerequisite check passed on mac-a at 2026-12-08T10:00:00Z: `test -s a.yaml`",
+      "closeIssue 30",
+    ]);
+    expect(closed).toEqual([30]);
+  });
+
+  it("leaves a failing one open and says why once, not every tick", async () => {
+    const { d, calls } = deps(1);
+    expect(await runPrerequisiteChecks([prereq(30, 12)], d)).toEqual([]);
+    expect(calls).toEqual([
+      "comment issue 30 prerequisite check failed on mac-a: exit 1\n\nline 1\nno such file",
+    ]);
+    const again = deps(1);
+    const already = prereq(30, 12, {
+      comments: [comment("prerequisite check failed on mac-a: exit 1\n\nline 1\nno such file")],
+    });
+    await runPrerequisiteChecks([already], again.d);
+    expect(again.calls).toEqual([]);
+  });
+
+  it("never runs a command taken from the issue: only the plan's, matched by title", async () => {
+    const { d, ran } = deps(0, { planFor: async () => [] });
+    const forged = prereq(30, 12, {
+      body: "```\nrm -rf /\n```\n\nPrerequisite for: #12",
+    });
+    expect(await runPrerequisiteChecks([forged], d)).toEqual([]);
+    expect(ran).toEqual([]);
+  });
+
+  it("runs nothing on a dry run, and reads no plan when nothing is open", async () => {
+    const dry = deps(0, { dryRun: true });
+    await runPrerequisiteChecks([prereq(30, 12)], dry.d);
+    expect(dry.ran).toEqual([]);
+    let read = 0;
+    const idle = deps(0, {
+      planFor: async () => {
+        read++;
+        return [];
+      },
+    });
+    await runPrerequisiteChecks([prereq(30, 12, { state: "CLOSED" })], idle.d);
+    expect(read).toBe(0);
   });
 });

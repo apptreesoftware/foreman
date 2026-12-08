@@ -1,3 +1,5 @@
+import type { Exec } from "./exec.ts";
+import type { GitHubApi } from "./github.ts";
 import type { Comment, Issue } from "./types.ts";
 
 /**
@@ -59,4 +61,56 @@ export function lastCheckFailure(comments: Comment[]): string | null {
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
     .find((x) => x.body.trim().startsWith(FAILED_PREFIX));
   return c ? (c.body.trim().split("\n")[0] ?? null) : null;
+}
+
+/** One prerequisite as the merged plan file states it. */
+export interface PlannedPrerequisite {
+  title: string;
+  check?: string;
+}
+
+export interface CheckDeps {
+  gh: Pick<GitHubApi, "comment" | "closeIssue">;
+  exec: Exec;
+  /** The clone: where a check runs. */
+  repoDir: string;
+  host: string;
+  now: () => string;
+  dryRun: boolean;
+  /**
+   * The prerequisites of an epic's plan as merged on the target branch. The only source of a
+   * command: an issue body is editable by anyone with write access, the plan was approved.
+   */
+  planFor: (epic: number) => Promise<PlannedPrerequisite[]>;
+}
+
+const TAIL_LINES = 5;
+
+/**
+ * Runs the check of every open prerequisite that has one. Exit 0 closes the issue with a comment
+ * naming the command; anything else leaves it open and says why once per distinct failure.
+ * Returns the issues closed.
+ */
+export async function runPrerequisiteChecks(issues: Issue[], d: CheckDeps): Promise<number[]> {
+  const closed: number[] = [];
+  if (d.dryRun) return closed;
+  for (const epic of heldEpics(issues)) {
+    const planned = await d.planFor(epic);
+    for (const issue of openPrerequisites(issues, epic)) {
+      const check = planned.find((p) => p.title === issue.title)?.check;
+      if (!check) continue;
+      const r = await d.exec("sh", ["-c", check], { cwd: d.repoDir, timeoutMs: CHECK_TIMEOUT_MS });
+      if (r.code === 0) {
+        await d.gh.comment("issue", issue.number, checkFmt.passed(d.host, check, d.now()));
+        await d.gh.closeIssue(issue.number);
+        closed.push(issue.number);
+        continue;
+      }
+      const tail = `${r.stdout}\n${r.stderr}`.trim().split("\n").slice(-TAIL_LINES).join("\n");
+      const failure = checkFmt.failed(d.host, r.code, tail);
+      if (lastCheckFailure(issue.comments) !== failure.split("\n")[0])
+        await d.gh.comment("issue", issue.number, failure);
+    }
+  }
+  return closed;
 }
