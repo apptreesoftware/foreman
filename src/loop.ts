@@ -1002,6 +1002,22 @@ async function applyPlan(ctx: Ctx, epicNumber: number, snapshot?: Snapshot): Pro
     );
     return cache;
   };
+  // Owner prerequisites are filed before any task is created or armed: a task must never be
+  // Ready while its phase's prerequisites are not yet filed, or an apply that dies in between
+  // leaves the next tick a Ready task with nothing holding it back. Matched by title and
+  // the body line among the issues this tick read. A tick that read only open issues can
+  // re-file one the owner closed between a failed apply and its retry; that window is the
+  // few minutes of one retry, and the cost is a duplicate issue the owner closes.
+  for (const p of prerequisites) {
+    const filed = issues.some((i) => i.title === p.title && prerequisiteFor(i.body) === epicNumber);
+    if (filed) continue;
+    const number = await gh.createIssue({
+      title: p.title,
+      body: prerequisiteBody(p.body, epicNumber),
+      labels: ["needs-owner", PREREQUISITE_LABEL],
+    });
+    await gh.setStatus(await gh.addToProject(number), "Backlog");
+  }
   // Every task's number first, so a body's `{{task:K}}` can name a task created after it.
   const numbers: number[] = [];
   const created = new Set<number>();
@@ -1065,21 +1081,6 @@ async function applyPlan(ctx: Ctx, epicNumber: number, snapshot?: Snapshot): Pro
       const itemId = itemIds.get(number) ?? (await gh.addToProject(number));
       await gh.setStatus(itemId, "Ready");
     }
-  }
-  // Owner prerequisites are filed after the tasks, so a plan whose tasks failed to apply never
-  // leaves the owner chasing prerequisites for tasks that do not exist. Matched by title and
-  // the body line among the issues this tick read. A tick that read only open issues can
-  // re-file one the owner closed between a failed apply and its retry; that window is the
-  // few minutes of one retry, and the cost is a duplicate issue the owner closes.
-  for (const p of prerequisites) {
-    const filed = issues.some((i) => i.title === p.title && prerequisiteFor(i.body) === epicNumber);
-    if (filed) continue;
-    const number = await gh.createIssue({
-      title: p.title,
-      body: prerequisiteBody(p.body, epicNumber),
-      labels: ["needs-owner", PREREQUISITE_LABEL],
-    });
-    await gh.setStatus(await gh.addToProject(number), "Backlog");
   }
   // The plan is applied, so the epic is no longer waiting on the owner: clear the gate that
   // holds the planner and put the epic back where the phase-closer can see it.

@@ -932,7 +932,7 @@ describe("execute", () => {
       calls.push(`createLabel ${l.name}`);
     };
     await execute({ type: "apply_plan", epic: 200 }, planCtx(gh, planWithPrerequisites));
-    expect(created.slice(1)).toEqual([
+    expect(created.slice(0, 2)).toEqual([
       {
         title: "Credentials file",
         body: "Put it in the clone.\n\nPrerequisite for: #200",
@@ -944,12 +944,35 @@ describe("execute", () => {
         labels: ["needs-owner", "prerequisite"],
       },
     ]);
+    // The task is still created, after the prerequisites.
+    expect(created).toHaveLength(3);
+    expect(created[2]?.title).toBe("t1");
+    expect(calls).toContain("setStatus PVTI_900 Backlog");
     expect(calls).toContain("setStatus PVTI_901 Backlog");
-    expect(calls).toContain("setStatus PVTI_902 Backlog");
     // A prerequisite is not a task of the phase: the phase must be able to close without it
     // being walked as one.
-    expect(calls).not.toContain("addSubIssue 200 901");
+    expect(calls).not.toContain("addSubIssue 200 900");
     expect(calls.some((c) => c.startsWith("createLabel") && c.includes("prerequisite"))).toBe(true);
+  });
+
+  it("apply_plan files every prerequisite before any task is armed", async () => {
+    const { gh } = fakeGh([epic200()]);
+    const order: string[] = [];
+    let next = 900;
+    gh.createIssue = async (input) => {
+      order.push(`create ${input.labels.includes("prerequisite") ? "prerequisite" : "task"}`);
+      return next++;
+    };
+    gh.addToProject = async (n) => `PVTI_${n}`;
+    const addLabels = gh.addLabels;
+    gh.addLabels = async (kind, n, labels) => {
+      if (labels.includes("agent-ready")) order.push("arm task");
+      return addLabels(kind, n, labels);
+    };
+    await execute({ type: "apply_plan", epic: 200 }, planCtx(gh, planWithPrerequisites));
+    expect(order.filter((o) => o === "create prerequisite")).toHaveLength(2);
+    expect(order.lastIndexOf("create prerequisite")).toBeLessThan(order.indexOf("arm task"));
+    expect(order.indexOf("arm task")).toBeGreaterThan(-1);
   });
 
   it("apply_plan does not file a prerequisite a retry already filed, open or closed", async () => {
@@ -968,7 +991,7 @@ describe("execute", () => {
       return 999;
     };
     await execute({ type: "apply_plan", epic: 200 }, planCtx(gh, planWithPrerequisites));
-    expect(created).toEqual(["t1", "Limited-rights test user"]);
+    expect(created).toEqual(["Limited-rights test user", "t1"]);
   });
   it("apply_plan fills each task's placeholders with the numbers its issues got", async () => {
     // Two PRs opened between the draft and the apply: the tasks land on #282 and #283, not on
