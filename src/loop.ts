@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { cp } from "node:fs/promises";
 import { join } from "node:path";
+import { nextActivePhase } from "./active-phase.ts";
 import { artifactIndex, readArchivedPrs } from "./artifacts.ts";
 import { describeBoard } from "./board.ts";
 import { ensurePlanLabels } from "./bootstrap/labels.ts";
@@ -547,6 +548,10 @@ async function runRole(ctx: Ctx, r: RunRole): Promise<void> {
     ctx.state?.patch({ current });
   };
   setCurrent({});
+  if (ctx.state) {
+    const st = ctx.state.get();
+    ctx.state.patch({ activePhase: nextActivePhase(st.activePhase, st.board, current) });
+  }
   let flushTimer: NodeJS.Timeout | null = null;
   let dirty = false;
   const flush = () => {
@@ -1356,7 +1361,14 @@ export async function runOnce(ctx: Ctx): Promise<TickOutcome> {
     { sessions, merges: readMerges(ctx.stateDir) },
     ctx.repo,
   );
-  ctx.state?.patch({ lastPlan: names, board });
+  if (ctx.state) {
+    const st = ctx.state.get();
+    ctx.state.patch({
+      lastPlan: names,
+      board,
+      activePhase: nextActivePhase(st.activePhase, board, st.current),
+    });
+  }
   const afterReads = await graphqlBudget(ctx.exec);
   // A dry run writes nothing, so its resumes changed nothing either.
   let didWork = !ctx.dryRun && resumed.length > 0;

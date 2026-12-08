@@ -145,6 +145,26 @@ describe("state file", () => {
     expect(readState(dir)?.doctor).toEqual(doctor);
     expect(initialState(o).doctor).toBeNull();
   });
+  it("a state file written before the active phase parses with it null; initialState carries one", () => {
+    const dir = mkdtempSync(join(tmpdir(), "tt-state-"));
+    const { activePhase: _absent, ...old } = base();
+    writeFileSync(statePath(dir), JSON.stringify(old));
+    expect(readState(dir)?.activePhase).toBeNull();
+    expect(base().activePhase).toBeNull();
+    const activePhase = { epic: 140, issue: 152, at: "2026-09-03T11:00:00.000Z" };
+    writeState(
+      dir,
+      initialState({
+        pid: 1,
+        host: "h",
+        configPath: "/c",
+        dryRun: false,
+        startedAt: "2026-09-03T12:00:00.000Z",
+        activePhase,
+      }),
+    );
+    expect(readState(dir)?.activePhase).toEqual(activePhase);
+  });
   it("StateStore.patch merges and persists", () => {
     const dir = mkdtempSync(join(tmpdir(), "tt-state-"));
     const store = new StateStore(dir, base());

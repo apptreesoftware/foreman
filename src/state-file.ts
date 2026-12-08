@@ -322,6 +322,17 @@ export const DoctorStateSchema = z.object({
 
 export type DoctorState = z.infer<typeof DoctorStateSchema>;
 
+/**
+ * The phase the Board tab lists first: the epic of the last session this daemon ran (`issue`,
+ * started `at`). Kept until a session on another phase replaces it or the epic closes.
+ */
+export const ActivePhaseSchema = z.object({
+  epic: z.number().int(),
+  issue: z.number().int(),
+  at: z.string(),
+});
+export type ActivePhase = z.infer<typeof ActivePhaseSchema>;
+
 export const ForemanStateSchema = z.object({
   version: z.literal(1),
   pid: z.number().int(),
@@ -369,6 +380,8 @@ export const ForemanStateSchema = z.object({
    * daemon has run one; older state.json files predate the field and the default keeps them readable.
    */
   doctor: DoctorStateSchema.nullable().default(null),
+  /** Remembered across restarts; older state.json files predate it and read as null. */
+  activePhase: ActivePhaseSchema.nullable().default(null),
 });
 export type ForemanState = z.infer<typeof ForemanStateSchema>;
 
@@ -393,6 +406,8 @@ export function initialState(o: {
   pauseReason?: string | null;
   /** Carried over when the previous run finished, so a restart keeps the last result. */
   doctor?: DoctorState | null;
+  /** Carried over, so a restart keeps the Board's active phase on top. */
+  activePhase?: ActivePhase | null;
 }): ForemanState {
   return {
     version: 1,
@@ -404,6 +419,7 @@ export function initialState(o: {
     pausedUntil: o.pausedUntil ?? null,
     pauseReason: o.pauseReason ?? null,
     doctor: o.doctor ?? null,
+    activePhase: o.activePhase ?? null,
     exitedAt: null,
     lastTickAt: null,
     nextTickAt: null,

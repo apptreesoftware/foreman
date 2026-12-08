@@ -40,6 +40,7 @@ const report: StatusReport = {
   board: null,
   budget: null,
   doctor: null,
+  activePhase: null,
   attention: { needsYou: 0, waiting: 0, banners: [], waitRows: [] },
   instance: "widgets",
   theme: { current: "indigo", choices: ["indigo", "violet", "teal", "mono"] },

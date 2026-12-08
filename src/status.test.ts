@@ -65,6 +65,16 @@ function input(over: Partial<StatusInput> = {}): StatusInput {
   };
 }
 
+describe("describeStatus activePhase", () => {
+  it("serves the remembered active phase, null when there is none", () => {
+    const activePhase = { epic: 140, issue: 152, at: "2026-09-04T04:58:00.000Z" };
+    expect(describeStatus(input({ state: { ...state(), activePhase } })).activePhase).toEqual(
+      activePhase,
+    );
+    expect(describeStatus(input()).activePhase).toBeNull();
+  });
+});
+
 describe("describeStatus theme", () => {
   it("echoes the instance and the saved theme", () => {
     const r = describeStatus(

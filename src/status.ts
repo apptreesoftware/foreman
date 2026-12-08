@@ -99,6 +99,8 @@ export interface StatusReport {
   budget: BudgetReport | null;
   /** The last daemon-run doctor; `formatStatus` and the page print it only when there is something to fix. */
   doctor: ForemanState["doctor"];
+  /** The phase the Board tab lists first, remembered by the daemon across sessions. */
+  activePhase: ForemanState["activePhase"];
   /** Badge counts, banners and the Waiting on rows, from the merged board. */
   attention: Attention;
   /** The instance name the page shows at the top of its sidebar. */
@@ -243,6 +245,7 @@ export function describeStatus(i: StatusInput): StatusReport {
     board,
     budget: s?.budget ?? null,
     doctor: s?.doctor ?? null,
+    activePhase: s?.activePhase ?? null,
     attention: describeAttention(board),
     instance: i.instance ?? "",
     theme: { current: s?.theme ?? pickTheme(i.instance ?? "", []), choices: THEMES },
