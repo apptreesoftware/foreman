@@ -2006,7 +2006,7 @@ describe("tick outcome", () => {
     const { gh, calls } = fakeGh(reusePlanIssues());
     await execute(
       { type: "apply_plan", epic: 200 },
-      ctx({ ...reusePlanCtx, gh: { ...gh, subIssues: async () => [190] } }),
+      ctx({ ...reusePlanCtx, gh: { ...gh, subIssues: async () => [{ number: 190, title: "t" }] } }),
     );
     expect(calls).toContain("editBody 190 b2");
     expect(calls).not.toContain("addSubIssue 200 190");

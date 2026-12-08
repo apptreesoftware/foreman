@@ -81,13 +81,16 @@ export function phaseProgress(
         sessions: mine.length,
         medianMergeMinutes: median([...spans.values()]),
         mergedTasks: spans.size,
-        tasks: [...tasks].sort((a, b) => a - b).map((n) => taskRow(n, s.issues)),
+        tasks: [...tasks].sort((a, b) => a - b).map((n) => taskRow(n, s.issues, e.taskTitles)),
       };
     });
 }
 
-/** One task as the page lists it; a closed task has left the snapshot and keeps only its number. */
-function taskRow(n: number, issues: Issue[]): PhaseTask {
+/**
+ * One task as the page lists it. A closed task has left the snapshot: it keeps its sub-issue
+ * title when the epic's `sub_issues` read had one, else `#<n>`.
+ */
+function taskRow(n: number, issues: Issue[], titles?: Record<number, string>): PhaseTask {
   const i = issues.find((x) => x.number === n);
   return i
     ? {
@@ -98,5 +101,12 @@ function taskRow(n: number, issues: Issue[]): PhaseTask {
         model: modelOf(i.labels),
         effort: effortOf(i.labels),
       }
-    : { issue: n, title: `#${n}`, status: null, closed: true, model: null, effort: null };
+    : {
+        issue: n,
+        title: titles?.[n] ?? `#${n}`,
+        status: null,
+        closed: true,
+        model: null,
+        effort: null,
+      };
 }

@@ -177,8 +177,8 @@ export const NeedsYouItemSchema = z.object({
 export type NeedsYouItem = z.infer<typeof NeedsYouItemSchema>;
 
 /**
- * One task of a phase as the tick saw it. A closed task has left the snapshot, so it keeps only
- * its number (`title` is `#<n>`), and the page offers it no model button.
+ * One task of a phase as the tick saw it. A closed task has left the snapshot: its `title` is
+ * the sub-issue title when known, else `#<n>`, and the page offers it no model button.
  */
 export const PhaseTaskSchema = z.object({
   issue: z.number().int(),

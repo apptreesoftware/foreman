@@ -255,6 +255,7 @@ export async function buildSnapshot(ctx: Ctx): Promise<Snapshot> {
   const offTargetPRs = open.filter((p) => !workablePR(p, ctx.targetBranch));
   const epics: Epic[] = [];
   for (const e of issues.filter((i) => i.labels.includes("epic"))) {
+    const subs = await ctx.gh.subIssues(e.number);
     const specPath = parseSpecPath(e.body);
     const specText = specPath ? ctx.readFile(join(ctx.cfg.repoDir, specPath)) : null;
     epics.push({
@@ -263,7 +264,8 @@ export async function buildSnapshot(ctx: Ctx): Promise<Snapshot> {
       labels: e.labels,
       status: e.status,
       state: e.state,
-      taskNumbers: await ctx.gh.subIssues(e.number),
+      taskNumbers: subs.map((t) => t.number),
+      taskTitles: Object.fromEntries(subs.map((t) => [t.number, t.title])),
       directionCritical: specText ? parseDirectionCritical(specText) : false,
       specPath,
     });
@@ -928,7 +930,7 @@ async function applyPlan(ctx: Ctx, epicNumber: number, snapshot?: Snapshot): Pro
   const linkedTasks = async () => {
     cache ??= new Set(
       snapshot?.epics.find((e) => e.number === epicNumber)?.taskNumbers ??
-        (await gh.subIssues(epicNumber)),
+        (await gh.subIssues(epicNumber)).map((t) => t.number),
     );
     return cache;
   };

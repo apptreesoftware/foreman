@@ -466,11 +466,12 @@ export class GitHub {
     return Number(found);
   }
 
-  async subIssues(epic: number): Promise<number[]> {
+  /** The epic's linked sub-issues, open and closed, with their titles. */
+  async subIssues(epic: number): Promise<Array<{ number: number; title: string }>> {
     const out = JSON.parse(
       await this.gh(["api", `repos/${this.cfg.repo}/issues/${epic}/sub_issues`, "--paginate"]),
-    ) as Array<{ number: number }>;
-    return out.map((i) => i.number);
+    ) as Array<{ number: number; title: string }>;
+    return out.map((i) => ({ number: i.number, title: i.title }));
   }
 
   async branchLastCommitAt(branch: string): Promise<string | null> {

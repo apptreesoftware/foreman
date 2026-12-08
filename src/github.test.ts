@@ -59,7 +59,11 @@ function fakeExec(calls: string[][]): Exec {
     if (a.startsWith("project view"))
       return { code: 0, stdout: '{"id":"PVT_kwHOAIlXYM4BiXbz"}', stderr: "" };
     if (a.includes("/sub_issues"))
-      return { code: 0, stdout: '[{"number":125},{"number":126}]', stderr: "" };
+      return {
+        code: 0,
+        stdout: '[{"number":125,"title":"Add login"},{"number":126,"title":"Add logout"}]',
+        stderr: "",
+      };
     if (a.includes("/actions/runs?head_sha=")) return { code: 0, stdout: "77\n", stderr: "" };
     if (a.startsWith("api user"))
       return { code: 0, stdout: '{"login":"matthewtsmith"}', stderr: "" };
@@ -364,7 +368,10 @@ describe("GitHub reads", () => {
   });
   it("reads sub-issues", async () => {
     const gh = new GitHub(cfg, fakeExec([]), false);
-    expect(await gh.subIssues(124)).toEqual([125, 126]);
+    expect(await gh.subIssues(124)).toEqual([
+      { number: 125, title: "Add login" },
+      { number: 126, title: "Add logout" },
+    ]);
   });
 });
 

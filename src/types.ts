@@ -70,6 +70,11 @@ export interface Epic {
   status: Status | null;
   state: "OPEN" | "CLOSED";
   taskNumbers: number[];
+  /**
+   * Sub-issue titles by number, from the same `sub_issues` read as `taskNumbers`. Closed tasks
+   * leave the snapshot, so this is the only place their titles survive. Optional: absent means none.
+   */
+  taskTitles?: Record<number, string>;
   directionCritical: boolean;
   specPath: string | null;
 }

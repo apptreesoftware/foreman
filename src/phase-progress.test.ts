@@ -179,6 +179,20 @@ describe("phaseProgress", () => {
     expect(phaseProgress(s, [], []).map((p) => p.epic)).toEqual([10, 20]);
   });
 
+  it("gives closed tasks their sub-issue title, else #<n>", () => {
+    const withTitles = epic({
+      number: 10,
+      phase: 1,
+      taskNumbers: [101, 102],
+      taskTitles: { 101: "Export schema" },
+    });
+    const s = snapshot({ epics: [withTitles], issues: [epicIssue] });
+    expect(phaseProgress(s, [], [])[0]?.tasks).toEqual([
+      expect.objectContaining({ issue: 101, title: "Export schema", closed: true }),
+      expect.objectContaining({ issue: 102, title: "#102", closed: true }),
+    ]);
+  });
+
   it("falls back to #<epic> as the title when the epic issue is not in the snapshot", () => {
     const s = snapshot({ epics: [e], issues: [] });
     expect(phaseProgress(s, [], [])[0]?.title).toBe("#10");
