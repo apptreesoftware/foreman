@@ -805,9 +805,61 @@ describe("web.html", () => {
       expect(fnBody(fn), fn).toContain("prFor(");
     expect(fnBody("phaseStrip").match(/prFor\(/g)?.length).toBeGreaterThanOrEqual(2);
   });
-  it("lists the remembered active phase first on the Board, tagged Active", () => {
+  it("offers Unblock on a blocked Pipeline card", () => {
+    const els: Record<
+      string,
+      { textContent: string; innerHTML: string; querySelectorAll: () => never[] }
+    > = {};
+    const $ = (id: string) => {
+      els[id] ??= { textContent: "", innerHTML: "", querySelectorAll: () => [] };
+      return els[id];
+    };
+    const from = html.indexOf("  const STAGES =");
+    const to = html.indexOf("\n  // ---- feed", from);
+    const src = [
+      "const esc = (v) => String(v ?? '');",
+      "const link = (kind, n, label) => `<a>${label ?? `#${n}`}</a>`;",
+      "const prFor = () => '';",
+      "const unblock = () => {};",
+      "const r = null;",
+      html.slice(from, to),
+      "return renderPipeline;",
+    ].join("\n");
+    const renderPipeline = new Function("$", src)($) as (rows: unknown[]) => void;
+    const row = (issue: number, blocked: boolean) => ({
+      issue,
+      title: "t",
+      pr: null,
+      claim: null,
+      fixRound: 0,
+      blocked,
+      model: null,
+      effort: null,
+      stages: {
+        build: "pending",
+        review: "pending",
+        validate: "pending",
+        ci: "none",
+        merge: "pending",
+      },
+    });
+    renderPipeline([row(609, true), row(610, false)]);
+    const [blocked, other] = (els.pipeline?.innerHTML ?? "")
+      .split('<div class="card pi">')
+      .slice(1);
+    expect(blocked).toContain('data-unblock="609"');
+    expect(blocked).toContain(">Unblock<");
+    expect(other).not.toContain("data-unblock");
+    expect(html).toContain('$("pipeline").querySelectorAll("button[data-unblock]")');
+  });
+  it("outlines the active phase and names its running task", () => {
     expect(html).toContain("r.activePhase");
-    expect(html).toContain('<span class="tag acc">Active</span>');
+    expect(html).toContain('g.key === activeKey ? " active" : ""');
+    expect(html).toContain('class="act-pill"');
+    expect(html).toContain("running");
+    expect(html).toMatch(/\.ep\.active \{[^}]*border: 2px solid var\(--accent\)/);
+    expect(html).toMatch(/\.ep\.active \.eph \{[^}]*background: var\(--accent-soft\)/);
+    expect(html).not.toContain('<span class="tag acc">Active</span>');
   });
   it("groups Needs you by the action the owner takes, in order", () => {
     const at = [

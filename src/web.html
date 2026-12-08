@@ -237,6 +237,13 @@
   .check { margin-left: auto; font-size: 13px; color: var(--ink-2); display: flex; gap: 6px; align-items: center; }
   .ep { margin-bottom: 14px; }
   .ep.closed { opacity: .8; }
+  /* The remembered active phase: outlined, ringed, and a tinted header. */
+  .ep.active { border: 2px solid var(--accent); box-shadow: 0 0 0 4px var(--accent-soft), 0 3px 12px rgba(16, 24, 40, .06); }
+  .ep.active .eph { background: var(--accent-soft); border-radius: 10px 10px 0 0; }
+  .ep.active .eph .right .tag { background: var(--surface); }
+  .act-pill { display: inline-flex; align-items: center; gap: 6px; font: 600 11.5px/1 var(--sans); letter-spacing: .04em; text-transform: uppercase; color: var(--on-primary); background: var(--primary); padding: 5px 9px; border-radius: 6px; white-space: nowrap; }
+  .act-pill .d { width: 7px; height: 7px; border-radius: 50%; background: currentColor; animation: pulse 1.6s ease-in-out infinite; }
+  .act-pill a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
   .eph { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 16px; padding: 14px 18px; align-items: center; }
   .eph .k { font-size: 12px; font-weight: 600; color: var(--ink-3); text-transform: uppercase; letter-spacing: .05em; }
   .eph .t { font-size: 16px; font-weight: 650; } .eph .t .num { color: var(--ink-3); font-weight: 500; margin-right: 6px; }
@@ -590,7 +597,7 @@
           const tags = [
             p.model ? `<span class="tag acc" title="every session on this issue runs as ${esc(p.model)}">${esc(p.model)}</span>` : "",
             p.effort ? `<span class="tag eff">${esc(p.effort)} effort</span>` : "",
-            p.blocked ? '<span class="tag bad">blocked</span>' : "",
+            p.blocked ? `<span class="tag bad">blocked</span><button type="button" class="small" data-unblock="${esc(p.issue)}">Unblock</button>` : "",
             !p.blocked && p.stages.ci === "pending" ? '<span class="tag ci">CI pending</span>' : "",
             !p.blocked && p.stages.merge === "active" ? '<span class="tag ok">mergeable</span>' : "",
           ].join("");
@@ -598,6 +605,7 @@
           return `<div class="card pi"><div class="ttl"><div class="t"><span class="num">${link("issues", p.issue)}</span>${esc(p.title)}</div><div class="s">${sub}</div></div>${track(p.stages)}<div class="tags">${tags}</div></div>`;
         }).join("")
       : '<div class="card empty">nothing in flight</div>';
+    for (const b of $("pipeline").querySelectorAll("button[data-unblock]")) b.onclick = () => unblock(Number(b.dataset.unblock));
   }
 
   // ---- feed: the running session, or one pinned from the Session tab ----
@@ -825,7 +833,7 @@
       const facts = p
         ? `<span class="mini"><span class="b"><i style="width:${p.tasksTotal ? Math.round((p.tasksDone / p.tasksTotal) * 100) : 0}%"></i></span>${p.tasksDone} of ${p.tasksTotal} done</span><span>${usd(p.spendUsd)} · ${p.sessions} sessions</span><span>${p.medianMergeMinutes === null ? "no merge yet" : `median ${mins(p.medianMergeMinutes)} claim→merge`}</span>`
         : rows.length ? `<span>${rows.length} open</span>` : "<span>no tasks yet</span>";
-      const head = `<div class="eph"><div>${g.phase !== null ? `<div class="k">Phase ${esc(g.phase)}</div>` : ""}<div class="t">${g.epic !== null ? `<span class="num">${link("issues", g.epic)}</span>` : ""}${esc(g.title)}</div></div><div class="right">${g.key === activeKey ? '<span class="tag acc">Active</span>' : ""}${stateLabel ? `<span class="tag ${stateCls}">${esc(stateLabel)}</span>` : ""}${g.paused ? '<span class="tag warn">Paused</span>' : ""}${g.kind === "epic" ? ownerButton(g.epic, g.paused ? "unpause" : "pause") : ""}</div><div class="facts">${facts}</div></div>`;
+      const head = `<div class="eph"><div>${g.phase !== null ? `<div class="k">Phase ${esc(g.phase)}</div>` : ""}<div class="t">${g.epic !== null ? `<span class="num">${link("issues", g.epic)}</span>` : ""}${esc(g.title)}</div></div><div class="right">${g.key === activeKey ? `<span class="act-pill"><span class="d"></span>Active${r.current && r.current.issue === r.activePhase.issue ? ` · ${link("issues", r.current.issue)} running` : ""}</span>` : ""}${stateLabel ? `<span class="tag ${stateCls}">${esc(stateLabel)}</span>` : ""}${g.paused ? '<span class="tag warn">Paused</span>' : ""}${g.kind === "epic" ? ownerButton(g.epic, g.paused ? "unpause" : "pause") : ""}</div><div class="facts">${facts}</div></div>`;
       const table = rows.length
         ? `<div class="tk head"><span>Issue</span><span>Status</span><span>PR</span><span>Model</span><span>Effort</span></div>${rows.map((i) => {
             const labels = i.labels.map((l) => `<span class="lbl-chip${l === "blocked" ? " bad" : ""}">${esc(l)}</span>`).join("");
@@ -836,7 +844,7 @@
       const done = showDone && g.doneTasks.length
         ? `<div class="done-row"><button type="button" data-done="${esc(g.key)}">${openDone.has(g.key) ? "▾" : "▸"} ${g.doneTasks.length} done</button>${openDone.has(g.key) ? `<div class="nums">${g.doneTasks.map((n) => `<span>${link("issues", n)}${prFor(r.board, n) ? ` · ${prFor(r.board, n)}` : ""}</span>`).join("")}</div>` : ""}</div>`
         : "";
-      return `<div class="card ep${g.kind === "closed" ? " closed" : ""}">${head}${table}${done}</div>`;
+      return `<div class="card ep${g.kind === "closed" ? " closed" : ""}${g.key === activeKey ? " active" : ""}">${head}${table}${done}</div>`;
     }).join("");
     const el = $("boardBody");
     el.innerHTML = cards || `<div class="card empty">${r.board ? "no open issues match" : "the board appears after the first tick"}</div>`;
