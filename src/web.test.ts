@@ -40,6 +40,7 @@ const report: StatusReport = {
   board: null,
   budget: null,
   doctor: null,
+  activePhase: null,
   attention: { needsYou: 0, waiting: 0, banners: [], waitRows: [] },
   instance: "widgets",
   theme: { current: "indigo", choices: ["indigo", "violet", "teal", "mono"] },
@@ -680,6 +681,187 @@ describe("web.html", () => {
   it("no longer has the old right-hand cards", () => {
     for (const id of ["tick", "recent", "phases", "owner"])
       expect(html).not.toContain(`id="${id}"`);
+  });
+  it("shows the running task's phase at the foot of the Now card, with a remembered drawer", () => {
+    expect(html).toContain("foreman.phaseDrawer");
+    expect(html).toContain("tasks.some((t) => t.issue === c.issue)");
+    expect(html).toContain("Show tasks ▾");
+    expect(html).toContain("Hide tasks ▴");
+    expect(html).toContain("running now");
+    expect(html).toContain("waits on ${");
+    expect(html).toContain(">Remaining<");
+    expect(html).toContain(">Done<");
+  });
+  it("keeps a waiting task's status and PR beside its waits-on chip in the phase drawer", () => {
+    // Run the page's own phaseStrip with the helpers it closes over.
+    const from = html.indexOf("  const DRAWER_KEY");
+    const to = html.indexOf("\n  const STAGES", from);
+    const helpers = [
+      "const esc = (v) => String(v ?? '').replace(/[&<>]/g, '');",
+      "const link = (kind, n, label) => `<a>${label ?? `#${n}`}</a>`;",
+      html.slice(
+        html.indexOf("  const STATUS_CLASS ="),
+        html.indexOf("\n", html.indexOf("  const STATUS_CLASS =")),
+      ),
+      "const localStorage = { getItem: () => '1', setItem: () => {} };",
+      html.slice(
+        html.indexOf("  const prFor ="),
+        html.indexOf("\n  };", html.indexOf("  const prFor =")) + 5,
+      ),
+    ].join("\n");
+    const phaseStrip = new Function(`${helpers}\n${html.slice(from, to)}\nreturn phaseStrip;`)();
+    const r = {
+      board: {
+        phases: [
+          {
+            epic: 9,
+            phase: 2,
+            title: "Epic",
+            tasksDone: 0,
+            tasksTotal: 2,
+            tasks: [
+              { issue: 1, title: "run", status: "In Progress", closed: false },
+              { issue: 5, title: "dep", status: "Ready", closed: false },
+            ],
+          },
+        ],
+        issues: [{ issue: 5, openDependsOn: [1], pr: 77 }],
+      },
+    };
+    const row = phaseStrip(r, { issue: 1 }).split('class="ph-row')[2] as string;
+    expect(row).toContain("Ready");
+    expect(row).toContain("PR #77");
+    expect(row).toContain("waits on <a>#1</a>");
+  });
+  // The page's own helpers, run outside a browser with `link` stubbed to show its kind.
+  const pageHelpers = () => {
+    const line = (start: string) =>
+      html.slice(html.indexOf(start), html.indexOf("\n", html.indexOf(start)));
+    const src = [
+      "const esc = (v) => String(v ?? '').replace(/[&<>]/g, '');",
+      "const link = (kind, n, label) => `<a ${kind}>${label ?? `#${n}`}</a>`;",
+      "let repo = 'o/r';",
+      line("  const linkRefs ="),
+      line("  const branchLink ="),
+      html.slice(
+        html.indexOf("  const prFor ="),
+        html.indexOf("\n  };", html.indexOf("  const prFor =")) + 5,
+      ),
+      "return { linkRefs, branchLink, prFor };",
+    ].join("\n");
+    return new Function(src)() as {
+      linkRefs: (s: string) => string;
+      branchLink: (b: string) => string;
+      prFor: (board: unknown, issue: number, fallback?: number | null) => string;
+    };
+  };
+  const fnBody = (name: string) => {
+    const from = html.indexOf(`function ${name}(`);
+    return html.slice(from, html.indexOf("\n  function ", from + 1));
+  };
+  it("linkRefs links #N and PR #N at a word start and leaves entities alone", () => {
+    const { linkRefs } = pageHelpers();
+    const out = linkRefs("waits on #665, #666 (#7) &#39;x&#39; PR #12 → #3");
+    expect(out.match(/<a issues>/g)).toHaveLength(4);
+    expect(out).toContain("<a pull>PR #12</a>");
+    expect(out).toContain("&#39;x&#39;");
+  });
+  it("branchLink points at the branch's tree on GitHub", () => {
+    const { branchLink } = pageHelpers();
+    expect(branchLink("feat/1-x")).toContain('href="https://github.com/o/r/tree/feat/1-x"');
+  });
+  it("prFor prefers the row's own PR, then issuePrs, and tags drafts", () => {
+    const { prFor } = pageHelpers();
+    const board = { issuePrs: { "1": { pr: 9, draft: true, open: true } } };
+    expect(prFor(board, 1)).toContain("PR #9");
+    expect(prFor(board, 1)).toContain("draft");
+    expect(prFor(board, 1, 14)).toContain("PR #14");
+    expect(prFor(board, 1, 14)).not.toContain("draft");
+    expect(prFor(board, 2, 7)).toContain("PR #7");
+    expect(prFor(board, 3)).toBe("");
+    expect(prFor(undefined, 4, 8)).toContain("PR #8");
+  });
+  it("links every composed reference", () => {
+    expect(html).not.toContain("still running for #${");
+    expect(html).not.toContain("unfinished for ${esc(r.unfinished.role)} #${");
+    expect(html).not.toContain("waits on #${i.openDependsOn");
+    expect(html).not.toContain('$("nextText").textContent = [');
+    expect(html).not.toContain('$("feedMeta").textContent');
+    expect(html).toContain("linkRefs(esc(w.detail))");
+    expect(html).toContain("branchLink(c.branch)");
+    expect(fnBody("hintsFor")).toContain("linkRefs(esc(h))");
+    expect(fnBody("renderWaiting")).toContain("linkRefs(");
+    expect(fnBody("renderWaiting")).toContain('link("issues", d)');
+    expect(fnBody("renderNeedsYou")).toContain("linkRefs(esc(why))");
+  });
+  it("shows each issue's PR on every surface", () => {
+    for (const fn of [
+      "renderNeedsYou",
+      "renderWaiting",
+      "renderSessions",
+      "renderBoard",
+      "phaseStrip",
+      "renderPipeline",
+      "renderNow",
+    ])
+      expect(fnBody(fn), fn).toContain("prFor(");
+    expect(fnBody("phaseStrip").match(/prFor\(/g)?.length).toBeGreaterThanOrEqual(2);
+  });
+  it("offers Unblock on a blocked Pipeline card", () => {
+    const els: Record<
+      string,
+      { textContent: string; innerHTML: string; querySelectorAll: () => never[] }
+    > = {};
+    const $ = (id: string) => {
+      els[id] ??= { textContent: "", innerHTML: "", querySelectorAll: () => [] };
+      return els[id];
+    };
+    const from = html.indexOf("  const STAGES =");
+    const to = html.indexOf("\n  // ---- feed", from);
+    const src = [
+      "const esc = (v) => String(v ?? '');",
+      "const link = (kind, n, label) => `<a>${label ?? `#${n}`}</a>`;",
+      "const prFor = () => '';",
+      "const unblock = () => {};",
+      "const r = null;",
+      html.slice(from, to),
+      "return renderPipeline;",
+    ].join("\n");
+    const renderPipeline = new Function("$", src)($) as (rows: unknown[]) => void;
+    const row = (issue: number, blocked: boolean) => ({
+      issue,
+      title: "t",
+      pr: null,
+      claim: null,
+      fixRound: 0,
+      blocked,
+      model: null,
+      effort: null,
+      stages: {
+        build: "pending",
+        review: "pending",
+        validate: "pending",
+        ci: "none",
+        merge: "pending",
+      },
+    });
+    renderPipeline([row(609, true), row(610, false)]);
+    const [blocked, other] = (els.pipeline?.innerHTML ?? "")
+      .split('<div class="card pi">')
+      .slice(1);
+    expect(blocked).toContain('data-unblock="609"');
+    expect(blocked).toContain(">Unblock<");
+    expect(other).not.toContain("data-unblock");
+    expect(html).toContain('$("pipeline").querySelectorAll("button[data-unblock]")');
+  });
+  it("outlines the active phase and names its running task", () => {
+    expect(html).toContain("r.activePhase");
+    expect(html).toContain('g.key === activeKey ? " active" : ""');
+    expect(html).toContain('class="act-pill"');
+    expect(html).toContain("running");
+    expect(html).toMatch(/\.ep\.active \{[^}]*border: 2px solid var\(--accent\)/);
+    expect(html).toMatch(/\.ep\.active \.eph \{[^}]*background: var\(--accent-soft\)/);
+    expect(html).not.toContain('<span class="tag acc">Active</span>');
   });
   it("groups Needs you by the action the owner takes, in order", () => {
     const at = [

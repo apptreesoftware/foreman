@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { SessionLogEntry } from "./sessions.ts";
-import { CAP_CHOICES, initialState, MODEL_CHOICES } from "./state-file.ts";
+import { BoardSchema, CAP_CHOICES, initialState, MODEL_CHOICES } from "./state-file.ts";
 import { describeStatus, formatStatus, type StatusInput } from "./status.ts";
 import { emptyActivity } from "./stream.ts";
 import { pickTheme, THEMES } from "./theme.ts";
@@ -64,6 +64,33 @@ function input(over: Partial<StatusInput> = {}): StatusInput {
     ...over,
   };
 }
+
+describe("describeStatus activePhase", () => {
+  it("serves the remembered active phase, null when there is none", () => {
+    const activePhase = { epic: 140, issue: 152, at: "2026-09-04T04:58:00.000Z" };
+    expect(describeStatus(input({ state: { ...state(), activePhase } })).activePhase).toEqual(
+      activePhase,
+    );
+    expect(describeStatus(input()).activePhase).toBeNull();
+  });
+});
+
+describe("describeStatus issuePrs", () => {
+  it("passes issuePrs through to the page", () => {
+    const issuePrs = { "1": { pr: 10, draft: false, open: true } };
+    const board = BoardSchema.parse({
+      at: now,
+      waiting: [],
+      pipeline: [],
+      explain: [],
+      prs: [],
+      issuePrs,
+    });
+    expect(describeStatus(input({ state: { ...state(), board } })).board?.issuePrs).toEqual(
+      issuePrs,
+    );
+  });
+});
 
 describe("describeStatus theme", () => {
   it("echoes the instance and the saved theme", () => {
@@ -370,6 +397,7 @@ describe("live activity and board", () => {
       phases: [],
       issues,
       groups,
+      issuePrs: {},
       explain: [],
       prs: [],
     };
@@ -389,6 +417,7 @@ describe("live activity and board", () => {
       phases: [],
       issues: [],
       groups: [],
+      issuePrs: {},
       explain: [],
       prs: [],
     };
@@ -430,6 +459,7 @@ describe("live activity and board", () => {
       phases: [],
       issues: [],
       groups: [],
+      issuePrs: {},
       explain: [],
       prs: [],
     };
@@ -459,6 +489,7 @@ describe("live activity and board", () => {
       phases: [],
       issues: [],
       groups: [],
+      issuePrs: {},
       explain: [],
       prs: [],
     };
@@ -513,6 +544,7 @@ describe("live activity and board", () => {
       phases: [],
       issues: [],
       groups: [],
+      issuePrs: {},
       explain: [],
       prs: [],
     };
@@ -545,6 +577,7 @@ describe("live activity and board", () => {
       ],
       issues: [],
       groups: [],
+      issuePrs: {},
       explain: [],
       prs: [],
     };

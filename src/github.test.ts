@@ -59,7 +59,11 @@ function fakeExec(calls: string[][]): Exec {
     if (a.startsWith("project view"))
       return { code: 0, stdout: '{"id":"PVT_kwHOAIlXYM4BiXbz"}', stderr: "" };
     if (a.includes("/sub_issues"))
-      return { code: 0, stdout: '[{"number":125},{"number":126}]', stderr: "" };
+      return {
+        code: 0,
+        stdout: '[{"number":125,"title":"Add login"},{"number":126,"title":"Add logout"}]',
+        stderr: "",
+      };
     if (a.includes("/actions/runs?head_sha=")) return { code: 0, stdout: "77\n", stderr: "" };
     if (a.startsWith("api user"))
       return { code: 0, stdout: '{"login":"matthewtsmith"}', stderr: "" };
@@ -362,9 +366,44 @@ describe("GitHub reads", () => {
     expect((await gh.listIssues())[0]?.status).toBe("Backlog");
     expect((await gh.listIssues())[0]?.status).toBe("Ready");
   });
+  it("listMergedPRs reads up to 1000 merged PRs", async () => {
+    const calls: string[][] = [];
+    const exec: Exec = async (cmd, args) => {
+      calls.push([cmd, ...args]);
+      return {
+        code: 0,
+        stdout:
+          '[{"number":40,"body":"Closes #2","headRefName":"feat/2-x","title":"t"},{"number":41,"body":"","headRefName":"feat/5-y"}]',
+        stderr: "",
+      };
+    };
+    const gh = new GitHub(cfg, exec, false);
+    expect(await gh.listMergedPRs()).toEqual([
+      { number: 40, body: "Closes #2", headRefName: "feat/2-x" },
+      { number: 41, body: "", headRefName: "feat/5-y" },
+    ]);
+    expect(calls).toEqual([
+      [
+        "gh",
+        "pr",
+        "list",
+        "--repo",
+        cfg.repo,
+        "--state",
+        "merged",
+        "--limit",
+        "1000",
+        "--json",
+        "number,body,headRefName",
+      ],
+    ]);
+  });
   it("reads sub-issues", async () => {
     const gh = new GitHub(cfg, fakeExec([]), false);
-    expect(await gh.subIssues(124)).toEqual([125, 126]);
+    expect(await gh.subIssues(124)).toEqual([
+      { number: 125, title: "Add login" },
+      { number: 126, title: "Add logout" },
+    ]);
   });
 });
 

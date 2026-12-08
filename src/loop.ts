@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { cp } from "node:fs/promises";
 import { join } from "node:path";
+import { nextActivePhase } from "./active-phase.ts";
 import { artifactIndex, readArchivedPrs } from "./artifacts.ts";
 import { describeBoard } from "./board.ts";
 import { ensurePlanLabels } from "./bootstrap/labels.ts";
@@ -33,6 +34,7 @@ import { appendFeed, type FeedEntry } from "./feed.ts";
 import { effortOf, type GitHubApi, modelOf, phaseOf } from "./github.ts";
 import type { HookName, HookResult } from "./hooks.ts";
 import { fileHookLog, parseSessionEnv, runHook } from "./hooks.ts";
+import { prLookupWanted, resolveLookup } from "./issue-prs.ts";
 import { fmt, openClaim, parseClaim, planAppliedAt } from "./ledger.ts";
 import { log } from "./log.ts";
 import { createNotifier, type NotifyPort, noopNotify } from "./notify.ts";
@@ -70,6 +72,7 @@ import {
 } from "./sessions.ts";
 import { plan } from "./state.ts";
 import {
+  type Board,
   type CurrentSession,
   EFFORT_DEFAULT_LEVEL,
   type EffortLevel,
@@ -250,11 +253,15 @@ export async function buildSnapshot(ctx: Ctx): Promise<Snapshot> {
   // A PR aimed at any other branch, or from a protected one, is not the foreman's: kept out of
   // `prs`, it is never paired with a task, reviewed, rebased, rerun or merged, and never moves the
   // idle fingerprint. It is kept aside only so the planner can say why its task goes nowhere.
-  const open = (await ctx.gh.listOpenPRs()).filter((p) => !p.isDraft);
+  const all = await ctx.gh.listOpenPRs();
+  const open = all.filter((p) => !p.isDraft);
+  // Drafts are only shown on the page beside their issue; nothing schedules on them.
+  const draftPRs = all.filter((p) => p.isDraft);
   const prs = open.filter((p) => workablePR(p, ctx.targetBranch));
   const offTargetPRs = open.filter((p) => !workablePR(p, ctx.targetBranch));
   const epics: Epic[] = [];
   for (const e of issues.filter((i) => i.labels.includes("epic"))) {
+    const subs = await ctx.gh.subIssues(e.number);
     const specPath = parseSpecPath(e.body);
     const specText = specPath ? ctx.readFile(join(ctx.cfg.repoDir, specPath)) : null;
     epics.push({
@@ -263,7 +270,8 @@ export async function buildSnapshot(ctx: Ctx): Promise<Snapshot> {
       labels: e.labels,
       status: e.status,
       state: e.state,
-      taskNumbers: await ctx.gh.subIssues(e.number),
+      taskNumbers: subs.map((t) => t.number),
+      taskTitles: Object.fromEntries(subs.map((t) => [t.number, t.title])),
       directionCritical: specText ? parseDirectionCritical(specText) : false,
       specPath,
     });
@@ -283,7 +291,39 @@ export async function buildSnapshot(ctx: Ctx): Promise<Snapshot> {
     branchLastCommitAt,
     targetBranch: ctx.targetBranch,
     offTargetPRs,
+    draftPRs,
   };
+}
+
+/**
+ * Places the merged PR of each shown done task the board could not: one `gh pr list --state
+ * merged` read, only when such a task exists. Found PRs go straight onto `board.issuePrs`; every
+ * looked-up issue is remembered, a miss as null, so no issue is asked about twice. A failed read
+ * remembers nothing, and the next try waits an hour.
+ */
+async function lookUpMergedPRs(
+  ctx: Ctx,
+  board: Board,
+  s: Snapshot,
+  sessions: SessionLogEntry[],
+  prev: { prLookup: Record<string, number | null>; prLookupFailedAt: string | null },
+): Promise<{ prLookup: Record<string, number | null>; prLookupFailedAt: string | null }> {
+  const { prLookup, prLookupFailedAt } = prev;
+  const wanted = prLookupWanted(board, s, sessions, prLookup);
+  if (!wanted.length) return prev;
+  const now = ctx.now();
+  if (prLookupFailedAt && Date.parse(now) - Date.parse(prLookupFailedAt) < 60 * 60_000) return prev;
+  try {
+    const found = resolveLookup(wanted, await ctx.gh.listMergedPRs());
+    for (const [n, pr] of Object.entries(found))
+      if (pr !== null) board.issuePrs[n] = { pr, draft: false, open: false };
+    return { prLookup: { ...prLookup, ...found }, prLookupFailedAt: null };
+  } catch (err) {
+    log("warn", "merged PR lookup failed", {
+      error: err instanceof Error ? err.message : String(err),
+    });
+    return { prLookup, prLookupFailedAt: now };
+  }
 }
 
 async function setStatus(ctx: Ctx, issue: Issue, status: Issue["status"] & string): Promise<void> {
@@ -545,6 +585,10 @@ async function runRole(ctx: Ctx, r: RunRole): Promise<void> {
     ctx.state?.patch({ current });
   };
   setCurrent({});
+  if (ctx.state) {
+    const st = ctx.state.get();
+    ctx.state.patch({ activePhase: nextActivePhase(st.activePhase, st.board, current) });
+  }
   let flushTimer: NodeJS.Timeout | null = null;
   let dirty = false;
   const flush = () => {
@@ -928,7 +972,7 @@ async function applyPlan(ctx: Ctx, epicNumber: number, snapshot?: Snapshot): Pro
   const linkedTasks = async () => {
     cache ??= new Set(
       snapshot?.epics.find((e) => e.number === epicNumber)?.taskNumbers ??
-        (await gh.subIssues(epicNumber)),
+        (await gh.subIssues(epicNumber)).map((t) => t.number),
     );
     return cache;
   };
@@ -1351,10 +1395,22 @@ export async function runOnce(ctx: Ctx): Promise<TickOutcome> {
       todayCount: today.count,
       cap: capFor(ctx),
     },
-    { sessions, merges: readMerges(ctx.stateDir) },
+    { sessions, merges: readMerges(ctx.stateDir), prLookup: ctx.state?.get().prLookup },
     ctx.repo,
   );
-  ctx.state?.patch({ lastPlan: names, board });
+  if (ctx.state) {
+    const st = ctx.state.get();
+    const lookup = await lookUpMergedPRs(ctx, board, snapshot, sessions, {
+      prLookup: st.prLookup ?? {},
+      prLookupFailedAt: st.prLookupFailedAt ?? null,
+    });
+    ctx.state.patch({
+      lastPlan: names,
+      board,
+      activePhase: nextActivePhase(st.activePhase, board, st.current),
+      ...lookup,
+    });
+  }
   const afterReads = await graphqlBudget(ctx.exec);
   // A dry run writes nothing, so its resumes changed nothing either.
   let didWork = !ctx.dryRun && resumed.length > 0;

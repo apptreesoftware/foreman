@@ -58,6 +58,7 @@ const board = (over: Partial<Board> = {}): Board => ({
   phases: [phase()],
   issues: [],
   groups: [],
+  issuePrs: {},
   explain: [],
   prs: [],
   ...over,

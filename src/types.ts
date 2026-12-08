@@ -70,6 +70,11 @@ export interface Epic {
   status: Status | null;
   state: "OPEN" | "CLOSED";
   taskNumbers: number[];
+  /**
+   * Sub-issue titles by number, from the same `sub_issues` read as `taskNumbers`. Closed tasks
+   * leave the snapshot, so this is the only place their titles survive. Optional: absent means none.
+   */
+  taskTitles?: Record<number, string>;
   directionCritical: boolean;
   specPath: string | null;
 }
@@ -88,6 +93,8 @@ export interface Snapshot {
    * Never worked; read only to tell the owner why a task or plan PR goes nowhere. Absent is none.
    */
   offTargetPRs?: PullRequest[];
+  /** Open draft PRs, any base branch. Display only: never worked, never paired. Absent is none. */
+  draftPRs?: PullRequest[];
 }
 
 export type Action =

@@ -28,6 +28,7 @@ import {
 import type { LabelledIssue, NotifyEvent, NotifyPort } from "./notify.ts";
 import { defaultRepoConfig } from "./repo-config.ts";
 import { plan } from "./state.ts";
+import type { Board } from "./state-file.ts";
 import type { ClosedDecision, Issue } from "./types.ts";
 
 const cfg = parseConfig(
@@ -57,6 +58,10 @@ function fakeGh(issues: Issue[], closedDecisions: ClosedDecision[] = []) {
       return closedDecisions;
     },
     listOpenPRs: async () => [],
+    listMergedPRs: async () => {
+      calls.push("listMergedPRs");
+      return [];
+    },
     subIssues: async () => [],
     branchLastCommitAt: async () => null,
     hasWriteAccess: async () => true,
@@ -1533,6 +1538,16 @@ describe("runForever stop", () => {
 });
 
 describe("buildSnapshot", () => {
+  it("buildSnapshot keeps open draft PRs as draftPRs, out of prs", async () => {
+    const { gh } = fakeGh([]);
+    gh.listOpenPRs = async () => [
+      pr({ number: 10, issue: 1 }),
+      pr({ number: 12, issue: 2, isDraft: true }),
+    ];
+    const s = await buildSnapshot(ctx({ gh }));
+    expect(s.prs.map((p) => p.number)).toEqual([10]);
+    expect(s.draftPRs?.map((p) => p.number)).toEqual([12]);
+  });
   it("keeps only the PRs aimed at the target branch, and records the target", async () => {
     const { gh } = fakeGh([]);
     gh.listOpenPRs = async () => [
@@ -1738,6 +1753,27 @@ describe("live activity", () => {
     return { code: 0, stdout: result, stderr: "", timedOut: false, interrupted: false };
   };
 
+  it("runRole makes the running task's epic the active phase when the session starts", async () => {
+    const stateDir = mkdtempSync(join(tmpdir(), "tt-loop-"));
+    const { gh } = fakeGh([issue({ number: 1, status: "Ready" })]);
+    const m = memState();
+    m.store.patch({
+      activePhase: { epic: 20, issue: 21, at: "2026-09-03T10:00:00Z" },
+      board: {
+        issues: [{ issue: 1, group: "epic:10" }],
+        groups: [
+          { key: "epic:10", kind: "epic", epic: 10 },
+          { key: "epic:20", kind: "epic", epic: 20 },
+        ],
+      },
+    });
+    await execute(
+      { type: "claim", issue: 1, role: "builder", pr: null, round: 1 },
+      ctx({ gh, spawn: streamingSpawn, stateDir, state: m.store }),
+    );
+    expect(m.get().activePhase).toMatchObject({ epic: 10, issue: 1 });
+  });
+
   it("runRole writes activity into current (throttled) and appends the feed", async () => {
     const stateDir = mkdtempSync(join(tmpdir(), "tt-loop-"));
     const issues = [issue({ number: 1, status: "Ready" })];
@@ -1787,6 +1823,92 @@ describe("live activity", () => {
     const board = m.get().board as { waiting: Array<{ kind: string }>; pipeline: unknown[] };
     expect(board.waiting.map((w) => w.kind)).toEqual(["ci"]);
     expect(board.pipeline).toHaveLength(1);
+  });
+
+  it("runOnce clears a remembered active phase whose epic is no longer open", async () => {
+    const { gh } = fakeGh([issue({ number: 1, status: "In Review" })]);
+    gh.listOpenPRs = async () => [pr({ number: 11, issue: 1, checks: "pending" })];
+    const m = memState();
+    m.store.patch({ activePhase: { epic: 99, issue: 98, at: "2026-09-03T10:00:00Z" } });
+    const exec: Exec = async () => ({
+      code: 0,
+      stderr: "",
+      stdout: '{"loggedIn":true,"authMethod":"claude.ai"}\nToken scopes: \'project\', \'repo\'\n',
+    });
+    await runOnce(
+      ctx({ gh, exec, state: m.store, stateDir: mkdtempSync(join(tmpdir(), "tt-loop-")) }),
+    );
+    expect(m.get().activePhase).toBeNull();
+  });
+
+  const ghAuthOk: Exec = async () => ({
+    code: 0,
+    stderr: "",
+    stdout: '{"loggedIn":true,"authMethod":"claude.ai"}\nToken scopes: \'project\', \'repo\'\n',
+  });
+  const logSession = (dir: string, n: number) =>
+    writeFileSync(
+      join(dir, "sessions.log"),
+      `${JSON.stringify({ t: "2026-09-03T11:00:00Z", host: "mac-a", role: "builder", issue: n, sessionId: "s", attempt: 1, costUsd: 1, outcome: "pr_opened" })}\n`,
+    );
+
+  it("runOnce looks up a done task's merged PR once and remembers it", async () => {
+    const { gh, calls } = fakeGh([issue({ number: 1, status: "Ready" })]);
+    gh.listMergedPRs = async () => {
+      calls.push("listMergedPRs");
+      return [{ number: 44, body: "Closes #2", headRefName: "feat/2-x" }];
+    };
+    const m = memState();
+    const dir = mkdtempSync(join(tmpdir(), "tt-loop-"));
+    logSession(dir, 2);
+    await runOnce(ctx({ gh, exec: ghAuthOk, state: m.store, stateDir: dir }));
+    expect(m.get().prLookup).toEqual({ "2": 44 });
+    expect((m.get().board as Board).issuePrs["2"]).toEqual({ pr: 44, draft: false, open: false });
+    await runOnce(ctx({ gh, exec: ghAuthOk, state: m.store, stateDir: dir }));
+    expect(calls.filter((c) => c === "listMergedPRs")).toHaveLength(1);
+    expect((m.get().board as Board).issuePrs["2"]?.pr).toBe(44);
+  });
+
+  it("runOnce waits an hour before retrying a failed merged-PR read", async () => {
+    const { gh, calls } = fakeGh([issue({ number: 1, status: "Ready" })]);
+    gh.listMergedPRs = async () => {
+      calls.push("listMergedPRs");
+      throw new Error("rate limited");
+    };
+    const m = memState();
+    const dir = mkdtempSync(join(tmpdir(), "tt-loop-"));
+    logSession(dir, 2);
+    let clock = Date.parse("2026-09-03T12:00:00Z");
+    const now = () => new Date(clock).toISOString();
+    await runOnce(ctx({ gh, exec: ghAuthOk, state: m.store, stateDir: dir, now }));
+    clock += 30 * 60_000;
+    await runOnce(ctx({ gh, exec: ghAuthOk, state: m.store, stateDir: dir, now }));
+    expect(calls.filter((c) => c === "listMergedPRs")).toHaveLength(1);
+    clock += 31 * 60_000;
+    await runOnce(ctx({ gh, exec: ghAuthOk, state: m.store, stateDir: dir, now }));
+    expect(calls.filter((c) => c === "listMergedPRs")).toHaveLength(2);
+  });
+
+  it("runOnce makes no merged-PR read when every shown issue's PR is known", async () => {
+    const { gh, calls } = fakeGh([issue({ number: 1, status: "Ready" })]);
+    const m = memState();
+    const dir = mkdtempSync(join(tmpdir(), "tt-loop-"));
+    logSession(dir, 1);
+    await runOnce(ctx({ gh, exec: ghAuthOk, state: m.store, stateDir: dir }));
+    expect(calls).not.toContain("listMergedPRs");
+  });
+
+  it("runOnce keeps going when the merged-PR read fails", async () => {
+    const { gh } = fakeGh([issue({ number: 1, status: "Ready" })]);
+    gh.listMergedPRs = async () => {
+      throw new Error("rate limited");
+    };
+    const m = memState();
+    const dir = mkdtempSync(join(tmpdir(), "tt-loop-"));
+    logSession(dir, 2);
+    await runOnce(ctx({ gh, exec: ghAuthOk, state: m.store, stateDir: dir }));
+    expect(m.get().board).not.toBeNull();
+    expect(m.get().prLookup).toEqual({});
   });
 
   it("runOnce stores phase progress computed from the snapshot and the local logs", async () => {
@@ -2006,7 +2128,7 @@ describe("tick outcome", () => {
     const { gh, calls } = fakeGh(reusePlanIssues());
     await execute(
       { type: "apply_plan", epic: 200 },
-      ctx({ ...reusePlanCtx, gh: { ...gh, subIssues: async () => [190] } }),
+      ctx({ ...reusePlanCtx, gh: { ...gh, subIssues: async () => [{ number: 190, title: "t" }] } }),
     );
     expect(calls).toContain("editBody 190 b2");
     expect(calls).not.toContain("addSubIssue 200 190");

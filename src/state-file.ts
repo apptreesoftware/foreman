@@ -177,8 +177,8 @@ export const NeedsYouItemSchema = z.object({
 export type NeedsYouItem = z.infer<typeof NeedsYouItemSchema>;
 
 /**
- * One task of a phase as the tick saw it. A closed task has left the snapshot, so it keeps only
- * its number (`title` is `#<n>`), and the page offers it no model button.
+ * One task of a phase as the tick saw it. A closed task has left the snapshot: its `title` is
+ * the sub-issue title when known, else `#<n>`, and the page offers it no model button.
  */
 export const PhaseTaskSchema = z.object({
   issue: z.number().int(),
@@ -217,6 +217,15 @@ export type PhaseProgress = z.infer<typeof PhaseProgressSchema>;
  * One open issue as the Board tab lists it: every open non-epic issue in the snapshot, on the
  * project board or not (`status` null is "Off board"). Computed in the tick, so no extra reads.
  */
+/** An issue's PR as the page shows it: open (maybe a draft), or merged and remembered. */
+export const IssuePrSchema = z.object({
+  pr: z.number().int(),
+  draft: z.boolean(),
+  /** Open now; false for a PR known only from `merges.log` or a remembered lookup. */
+  open: z.boolean(),
+});
+export type IssuePr = z.infer<typeof IssuePrSchema>;
+
 export const BoardIssueSchema = z.object({
   issue: z.number().int(),
   title: z.string(),
@@ -277,6 +286,8 @@ export const BoardSchema = z.object({
   // Same: the Board tab's rows and headings.
   issues: z.array(BoardIssueSchema).default([]),
   groups: z.array(BoardGroupSchema).default([]),
+  // Same: issue number → its PR, for every surface that names an issue.
+  issuePrs: z.record(z.string(), IssuePrSchema).default({}),
   explain: z.array(z.string()),
   prs: z.array(
     z.object({
@@ -321,6 +332,17 @@ export const DoctorStateSchema = z.object({
 });
 
 export type DoctorState = z.infer<typeof DoctorStateSchema>;
+
+/**
+ * The phase the Board tab lists first: the epic of the last session this daemon ran (`issue`,
+ * started `at`). Kept until a session on another phase replaces it or the epic closes.
+ */
+export const ActivePhaseSchema = z.object({
+  epic: z.number().int(),
+  issue: z.number().int(),
+  at: z.string(),
+});
+export type ActivePhase = z.infer<typeof ActivePhaseSchema>;
 
 export const ForemanStateSchema = z.object({
   version: z.literal(1),
@@ -369,6 +391,15 @@ export const ForemanStateSchema = z.object({
    * daemon has run one; older state.json files predate the field and the default keeps them readable.
    */
   doctor: DoctorStateSchema.nullable().default(null),
+  /** Remembered across restarts; older state.json files predate it and read as null. */
+  activePhase: ActivePhaseSchema.nullable().default(null),
+  /**
+   * Merged PRs the loop looked up for done tasks the snapshot and `merges.log` could not place:
+   * issue number → PR, or null for "looked up, none". Each issue is looked up once.
+   */
+  prLookup: z.record(z.string(), z.number().int().nullable()).default({}),
+  /** When the last merged-PR lookup failed; the next try waits an hour, not one tick. */
+  prLookupFailedAt: z.string().nullable().default(null),
 });
 export type ForemanState = z.infer<typeof ForemanStateSchema>;
 
@@ -393,6 +424,9 @@ export function initialState(o: {
   pauseReason?: string | null;
   /** Carried over when the previous run finished, so a restart keeps the last result. */
   doctor?: DoctorState | null;
+  /** Carried over, so a restart keeps the Board's active phase on top. */
+  activePhase?: ActivePhase | null;
+  prLookup?: Record<string, number | null>;
 }): ForemanState {
   return {
     version: 1,
@@ -404,6 +438,9 @@ export function initialState(o: {
     pausedUntil: o.pausedUntil ?? null,
     pauseReason: o.pauseReason ?? null,
     doctor: o.doctor ?? null,
+    activePhase: o.activePhase ?? null,
+    prLookup: o.prLookup ?? {},
+    prLookupFailedAt: null,
     exitedAt: null,
     lastTickAt: null,
     nextTickAt: null,

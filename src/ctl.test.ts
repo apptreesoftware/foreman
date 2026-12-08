@@ -170,6 +170,7 @@ describe("ctlModel", () => {
         needsYou: [],
         issues: [],
         groups: [],
+        issuePrs: {},
         explain: [],
         prs: [],
         phases: [

@@ -120,6 +120,34 @@
   .doing .x { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
   .doing .ago { margin-left: auto; color: var(--ink-3); font-size: 12.5px; white-space: nowrap; }
   .doing .said { color: var(--ink-2); font-style: italic; }
+  /* Phase strip: the running task's phase at the foot of the Now card; the drawer lists its tasks. */
+  .ph { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
+  .ph-strip { display: grid; grid-template-columns: auto minmax(120px, 1fr) auto auto; gap: 14px; align-items: center; }
+  .ph-name { font-weight: 600; font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .ph-name .k { color: var(--ink-3); font-weight: 500; margin-right: 6px; }
+  .ph-bar { display: flex; gap: 2px; height: 7px; border-radius: 99px; background: var(--sunk); overflow: hidden; }
+  .ph-bar i { display: block; height: 100%; }
+  .ph-bar .seg-done { background: var(--ok); } .ph-bar .seg-rev { background: var(--violet-st); } .ph-bar .seg-prog { background: var(--warn); }
+  .ph-cnt { color: var(--ink-2); font-size: 13px; white-space: nowrap; }
+  .ph-cnt b { font: 650 15px/1 var(--sans); color: var(--ink); font-variant-numeric: tabular-nums; }
+  .ph-tog { font: 600 12.5px var(--sans); color: var(--accent); background: none; border: 0; padding: 4px 2px; }
+  .ph-tog:hover { text-decoration: underline; }
+  .ph-drawer { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; margin-top: 14px; }
+  .ph-h { display: flex; align-items: baseline; gap: 8px; font-weight: 600; font-size: 13px; margin-bottom: 4px; }
+  .ph-h small { color: var(--ink-3); font-weight: 500; }
+  .ph-row { display: grid; grid-template-columns: 18px 46px minmax(0, 1fr) auto; gap: 8px; align-items: center; padding: 6px 0; font-size: 13.5px; }
+  .ph-row + .ph-row { border-top: 1px solid color-mix(in srgb, var(--line) 60%, transparent); }
+  .ph-row .n { color: var(--ink-3); font-variant-numeric: tabular-nums; }
+  .ph-row .x { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  .ph-row.done .x { color: var(--ink-3); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--ink-3) 50%, transparent); }
+  .ph-row.cur { background: var(--accent-soft); margin: 0 -10px; padding: 6px 10px; border-radius: 8px; border-top-color: transparent; }
+  .ph-row.cur + .ph-row { border-top-color: transparent; }
+  .ph-row.cur .x { font-weight: 600; }
+  .ph-tags { display: inline-flex; align-items: center; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
+  .ph-ck { width: 16px; height: 16px; border-radius: 50%; display: grid; place-items: center; font-size: 10px; font-weight: 700; border: 2px solid var(--line); }
+  .ph-ck.ok { background: var(--ok); border-color: var(--ok); color: #fff; }
+  .ph-ck.cur { border-color: var(--act, var(--accent)); background: var(--surface); box-shadow: 0 0 0 3px var(--accent-soft); animation: pulse 1.6s ease-in-out infinite; }
+  @media (prefers-reduced-motion: reduce) { .ph-ck.cur { animation: none; } }
 
   /* Pipeline: the track column and the tag column have fixed widths, so every card's dots sit at
      the same x. Below 760px of pipeline width the track takes its own row under the title. That
@@ -148,6 +176,10 @@
   @keyframes pulse { 50% { opacity: .55; } }
   @media (prefers-reduced-motion: reduce) { .track .active .d { animation: none; } }
   @container shell (max-width: 1044px) {
+    .ph-strip { grid-template-columns: minmax(0, 1fr) auto; }
+    .ph-strip .ph-bar { grid-column: 1; grid-row: 2; }
+    .ph-strip .ph-tog { grid-column: 2; grid-row: 2; justify-self: end; }
+    .ph-drawer { grid-template-columns: minmax(0, 1fr); gap: 14px; }
     .pi { grid-template-columns: minmax(0, 1fr) auto; column-gap: 14px; }
     .pi .ttl { grid-column: 1; grid-row: 1; }
     .pi .tags { grid-column: 2; grid-row: 1; max-width: 160px; }
@@ -205,6 +237,13 @@
   .check { margin-left: auto; font-size: 13px; color: var(--ink-2); display: flex; gap: 6px; align-items: center; }
   .ep { margin-bottom: 14px; }
   .ep.closed { opacity: .8; }
+  /* The remembered active phase: outlined, ringed, and a tinted header. */
+  .ep.active { border: 2px solid var(--accent); box-shadow: 0 0 0 4px var(--accent-soft), 0 3px 12px rgba(16, 24, 40, .06); }
+  .ep.active .eph { background: var(--accent-soft); border-radius: 10px 10px 0 0; }
+  .ep.active .eph .right .tag { background: var(--surface); }
+  .act-pill { display: inline-flex; align-items: center; gap: 6px; font: 600 11.5px/1 var(--sans); letter-spacing: .04em; text-transform: uppercase; color: var(--on-primary); background: var(--primary); padding: 5px 9px; border-radius: 6px; white-space: nowrap; }
+  .act-pill .d { width: 7px; height: 7px; border-radius: 50%; background: currentColor; animation: pulse 1.6s ease-in-out infinite; }
+  .act-pill a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
   .eph { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 16px; padding: 14px 18px; align-items: center; }
   .eph .k { font-size: 12px; font-weight: 600; color: var(--ink-3); text-transform: uppercase; letter-spacing: .05em; }
   .eph .t { font-size: 16px; font-weight: 650; } .eph .t .num { color: var(--ink-3); font-weight: 500; margin-right: 6px; }
@@ -383,6 +422,17 @@
   let repo = null;         // owner/repo, for GitHub links
   const gh = (kind, n) => `https://github.com/${repo ?? ""}/${kind}/${n}`;
   const link = (kind, n, label) => (repo ? `<a href="${gh(kind, n)}" target="_blank" rel="noopener">${esc(label ?? `#${n}`)}</a>` : esc(label ?? `#${n}`));
+  // `PR #N` and `#N` in text the page has already escaped become links; GitHub sends /issues/N on
+  // to the PR when N is one. Only at a word start, so `&#39;` and the like are left alone.
+  const linkRefs = (html) => String(html).replace(/(^|[\s(,[])(PR )?#(\d+)\b/g, (_, pre, pr, n) => `${pre}${pr ? link("pull", n, `PR #${n}`) : link("issues", n)}`);
+  const branchLink = (b) => (repo && b ? `<a href="https://github.com/${repo}/tree/${String(b).split("/").map(encodeURIComponent).join("/")}" target="_blank" rel="noopener">${esc(b)}</a>` : esc(b));
+  // An issue's PR: the row's own (the PR the foreman works on), else the tick's issuePrs (open,
+  // draft or merged); "" if none.
+  // `short` drops the "PR " where a column heading already says it.
+  const prFor = (board, issue, fallback = null, short = false) => {
+    const p = fallback ? { pr: fallback, draft: false } : board?.issuePrs?.[issue] ?? null;
+    return p ? `${link("pull", p.pr, `${short ? "" : "PR "}#${p.pr}`)}${p.draft ? ' <span class="tag">draft</span>' : ""}` : "";
+  };
 
   // ---- toasts: the result of every action, so the header no longer needs a message line ----
   function toast(message, isError = false) {
@@ -447,13 +497,13 @@
   function bannerRows(r) {
     // A usage-limit pause fails preflight too, but there is nothing to fix: it ends on its own.
     const bannerOf = (w) => (w.kind === "preflight" && r.pause ? { cls: "warn", fix: "waits for the reset; Go resumes now" } : BANNER[w.kind]);
-    const rows = (r.attention?.banners ?? []).map((w) => ({ cls: bannerOf(w)?.cls ?? "warn", text: esc(w.detail), fix: bannerOf(w)?.fix ?? "" }));
+    const rows = (r.attention?.banners ?? []).map((w) => ({ cls: bannerOf(w)?.cls ?? "warn", text: linkRefs(esc(w.detail)), fix: bannerOf(w)?.fix ?? "" }));
     if (r.daemon === "UNKNOWN") rows.push({ cls: "warn", text: "no state.json: restart the daemon", fix: "" });
     if (r.daemon === "STOPPED") rows.push({ cls: "warn", text: "the daemon is stopped", fix: "foreman start" });
     if (r.daemon === "CRASHED") rows.push({ cls: "bad", text: "the daemon crashed", fix: "check foreman.err.log, then start it" });
     if (r.current?.stalled) rows.push({ cls: "bad", text: `session stalled: no output for ${mins(r.current.silentMinutes)}`, fix: "Abort ends it" });
-    if (r.orphan) rows.push({ cls: "bad", text: `child ${esc(r.orphan.pid)} still running for #${esc(r.orphan.issue)}`, fix: "" });
-    if (r.unfinished) rows.push({ cls: "bad", text: `${esc(r.unfinished.mode)} bookkeeping unfinished for ${esc(r.unfinished.role)} #${esc(r.unfinished.issue)}`, fix: "run ctl abort" });
+    if (r.orphan) rows.push({ cls: "bad", text: `child ${esc(r.orphan.pid)} still running for ${link("issues", r.orphan.issue)}`, fix: "" });
+    if (r.unfinished) rows.push({ cls: "bad", text: `${esc(r.unfinished.mode)} bookkeeping unfinished for ${esc(r.unfinished.role)} ${link("issues", r.unfinished.issue)}`, fix: "run ctl abort" });
     if (r.stopping) rows.push({ cls: "warn", text: `${esc(r.stopping.mode)} requested at ${t(r.stopping.at)}`, fix: "" });
     if (r.doctor?.error) rows.push({ cls: "warn", text: `doctor could not run: ${esc(r.doctor.error)}`, fix: "foreman doctor" });
     else if (r.doctor?.ranAt && r.doctor.denied + r.doctor.untested + r.doctor.rejected > 0) rows.push({ cls: "bad", text: `doctor: ${esc(r.doctor.denied)} denied, ${esc(r.doctor.untested)} untested, ${esc(r.doctor.rejected)} rejected — a builder will block on these`, fix: "foreman doctor" });
@@ -490,10 +540,46 @@
     el.className = "card now";
     el.innerHTML = `<div class="eyebrow"><span class="role">${esc(c.role)}</span><span class="tag">round ${esc(c.round)}</span><span class="tag">attempt ${esc(c.attempt)}</span>${pipe?.effort ? `<span class="tag eff">${esc(pipe.effort)} effort</span>` : ""}${c.resume ? '<span class="tag">resumed</span>' : ""}</div>
       <h2>${link("issues", c.issue)} · ${esc(c.title)}</h2>
-      <div class="meta">${c.pr ? `<span>${link("pull", c.pr, `PR #${c.pr}`)}</span>` : ""}${a?.model ? `<span>${esc(a.model)}</span>` : ""}<span class="mono">${esc(c.branch)}</span><span class="mono muted">session ${esc(c.sessionId.slice(0, 8))}${c.childPid ? ` · child ${esc(c.childPid)}` : ""}</span></div>
+      <div class="meta">${prFor(r.board, c.issue, c.pr) ? `<span>${prFor(r.board, c.issue, c.pr)}</span>` : ""}${a?.model ? `<span>${esc(a.model)}</span>` : ""}<span class="mono">${branchLink(c.branch)}</span><span class="mono muted">session ${esc(c.sessionId.slice(0, 8))}${c.childPid ? ` · child ${esc(c.childPid)}` : ""}</span></div>
       <div class="prog"><i style="width:${pct}%"></i></div>
       <div class="prog-l"><span>Started ${t(c.startedAt)}</span><span>${mins(c.elapsedMinutes)} of ${c.limitMinutes}m</span><span>Deadline ${hm(c.deadlineAt)}</span></div>
-      <div class="stats">${stat(a ? a.turns : "–", "turns")}${stat(tokens === null ? "–" : k(tokens), "tokens")}${stat(a?.rateLimit ? `${Math.round(a.rateLimit.fiveHour * 100)}%` : "–", "5h window")}${stat(a?.rateLimit ? `${Math.round(a.rateLimit.sevenDay * 100)}%` : "–", "7d window")}</div>${doing}`;
+      <div class="stats">${stat(a ? a.turns : "–", "turns")}${stat(tokens === null ? "–" : k(tokens), "tokens")}${stat(a?.rateLimit ? `${Math.round(a.rateLimit.fiveHour * 100)}%` : "–", "5h window")}${stat(a?.rateLimit ? `${Math.round(a.rateLimit.sevenDay * 100)}%` : "–", "7d window")}</div>${doing}${phaseStrip(r, c)}`;
+    const tog = $("phTog");
+    if (tog) tog.onclick = () => { try { localStorage.setItem(DRAWER_KEY, drawerOpen() ? "0" : "1"); } catch {} renderNow(r); };
+  }
+
+  // The running task's phase: a strip at the foot of the Now card and a drawer of its tasks. The
+  // drawer's open state lives in localStorage because the poll re-renders the card every few seconds.
+  const DRAWER_KEY = "foreman.phaseDrawer";
+  const drawerOpen = () => { try { return localStorage.getItem(DRAWER_KEY) === "1"; } catch { return false; } };
+  function phaseStrip(r, c) {
+    // Builder, reviewer and validator sessions run on a task; planner and phase-closer on the epic.
+    const p = (r.board?.phases ?? []).find((p) => p.epic === c.issue || p.tasks.some((t) => t.issue === c.issue));
+    if (!p || !p.tasksTotal) return "";
+    const byIssue = new Map((r.board?.issues ?? []).map((i) => [i.issue, i]));
+    const isCur = (t) => t.issue === c.issue;
+    const open = p.tasks.filter((t) => !t.closed);
+    const done = p.tasks.filter((t) => t.closed);
+    // Each task counts in one segment at most; the running task is amber whatever its board status says.
+    const rev = open.filter((t) => !isCur(t) && t.status === "In Review").length;
+    const prog = open.filter((t) => isCur(t) || t.status === "In Progress").length;
+    const w = (n) => `${(n / p.tasksTotal) * 100}%`;
+    const pct = Math.round((p.tasksDone / p.tasksTotal) * 100);
+    const left = p.tasksTotal - p.tasksDone;
+    const isOpen = drawerOpen();
+    const doneRow = (t) => `<div class="ph-row done"><span class="ph-ck ok">✓</span><span class="n">${link("issues", t.issue)}</span><span class="x">${esc(t.title)}</span><span class="ph-tags">${prFor(r.board, t.issue)}</span></div>`;
+    const openRow = (t) => {
+      const i = byIssue.get(t.issue);
+      const pr = prFor(r.board, t.issue, i?.pr ?? null);
+      const status = t.status ? `<span class="st ${STATUS_CLASS[t.status] ?? ""}">${esc(t.status)}${pr ? ` · ${pr}` : ""}</span>` : `<span class="st off">Off board${pr ? ` · ${pr}` : ""}</span>`;
+      const waits = i?.openDependsOn?.length ? `<span class="lbl-chip bad">waits on ${i.openDependsOn.map((d) => link("issues", d)).join(", ")}</span>` : "";
+      const right = isCur(t) ? `<span class="ph-tags">${pr}<span class="tag acc">running now</span></span>` : `<span class="ph-tags">${status}${waits}</span>`;
+      return `<div class="ph-row${isCur(t) ? " cur" : ""}"><span class="ph-ck${isCur(t) ? " cur" : ""}"></span><span class="n">${link("issues", t.issue)}</span><span class="x">${esc(t.title)}</span>${right}</div>`;
+    };
+    const drawer = isOpen
+      ? `<div class="ph-drawer"><div><div class="ph-h">Remaining<small>${open.length}</small></div>${open.map(openRow).join("") || '<div class="muted">nothing left</div>'}</div><div><div class="ph-h">Done<small>${done.length}</small></div>${done.map(doneRow).join("") || '<div class="muted">none yet</div>'}</div></div>`
+      : "";
+    return `<div class="ph"><div class="ph-strip"><span class="ph-name"><span class="k">Phase ${esc(p.phase)}</span>${link("issues", p.epic)} ${esc(p.title)}</span><div class="ph-bar"><i class="seg-done" style="width:${w(p.tasksDone)}"></i><i class="seg-rev" style="width:${w(rev)}"></i><i class="seg-prog" style="width:${w(prog)}"></i></div><span class="ph-cnt"><b>${pct}%</b> · ${p.tasksDone} of ${p.tasksTotal} done · ${left} left</span><button class="ph-tog" type="button" id="phTog">${isOpen ? "Hide tasks ▴" : "Show tasks ▾"}</button></div>${drawer}</div>`;
   }
 
   const STAGES = [["build", "Build"], ["review", "Review"], ["validate", "Validate"], ["ci", "CI"], ["merge", "Merge"]];
@@ -512,14 +598,15 @@
           const tags = [
             p.model ? `<span class="tag acc" title="every session on this issue runs as ${esc(p.model)}">${esc(p.model)}</span>` : "",
             p.effort ? `<span class="tag eff">${esc(p.effort)} effort</span>` : "",
-            p.blocked ? '<span class="tag bad">blocked</span>' : "",
+            p.blocked ? `<span class="tag bad">blocked</span><button type="button" class="small" data-unblock="${esc(p.issue)}">Unblock</button>` : "",
             !p.blocked && p.stages.ci === "pending" ? '<span class="tag ci">CI pending</span>' : "",
             !p.blocked && p.stages.merge === "active" ? '<span class="tag ok">mergeable</span>' : "",
           ].join("");
-          const sub = [p.pr ? link("pull", p.pr, `PR #${p.pr}`) : "no PR yet", p.claim ? `${esc(p.claim.host)} · ${esc(p.claim.role)} r${esc(p.claim.round)}` : "unclaimed", p.fixRound > 1 ? `fix round ${esc(p.fixRound)}` : ""].filter(Boolean).join(" · ");
+          const sub = [prFor(r?.board, p.issue, p.pr) || "no PR yet", p.claim ? `${esc(p.claim.host)} · ${esc(p.claim.role)} r${esc(p.claim.round)}` : "unclaimed", p.fixRound > 1 ? `fix round ${esc(p.fixRound)}` : ""].filter(Boolean).join(" · ");
           return `<div class="card pi"><div class="ttl"><div class="t"><span class="num">${link("issues", p.issue)}</span>${esc(p.title)}</div><div class="s">${sub}</div></div>${track(p.stages)}<div class="tags">${tags}</div></div>`;
         }).join("")
       : '<div class="card empty">nothing in flight</div>';
+    for (const b of $("pipeline").querySelectorAll("button[data-unblock]")) b.onclick = () => unblock(Number(b.dataset.unblock));
   }
 
   // ---- feed: the running session, or one pinned from the Session tab ----
@@ -530,13 +617,13 @@
   async function loadFeed() {
     const el = $("feed");
     $("live").hidden = !feedPinned;
-    if (!feedSession) { el.innerHTML = '<div class="empty">no session yet</div>'; $("feedMeta").textContent = ""; return; }
+    if (!feedSession) { el.innerHTML = '<div class="empty">no session yet</div>'; $("feedMeta").innerHTML = ""; return; }
     let j;
     try { j = await (await fetch(`/api/feed?session=${encodeURIComponent(feedSession)}&limit=50`)).json(); } catch { return; }
     const entries = Array.isArray(j.entries) ? j.entries : [];
     const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 8;
-    const which = r?.current?.sessionId === feedSession ? `${r.current.role} #${r.current.issue}` : `session ${feedSession.slice(0, 8)}`;
-    $("feedMeta").textContent = `${which} · newest last`;
+    const which = r?.current?.sessionId === feedSession ? `${esc(r.current.role)} ${link("issues", r.current.issue)}` : `session ${esc(feedSession.slice(0, 8))}`;
+    $("feedMeta").innerHTML = `${which} · newest last`;
     el.innerHTML = entries.length
       ? entries.map((e) => {
           const kind = e.kind === "tool" ? `<span class="tool">${esc(e.name)}</span>` : e.kind === "tool_error" ? `<span class="tool err">${esc(e.name)}</span>` : `<span class="lbl">${esc(e.kind)}</span>`;
@@ -572,7 +659,8 @@
     $("nextOut").hidden = false; $("nextText").textContent = "computing…";
     const j = await (await fetch("/api/next")).json();
     const lines = j.actions.map((a, i) => (i === j.stopAt ? `${a}  ← would stop here` : a));
-    $("nextText").textContent = [`plan   ${lines.join(", ")}`, ...j.explain.map((e) => `       ${e}`), "", ...j.prs.map((p) => `PR #${p.pr} → ${p.issue == null ? "?" : `#${p.issue}`}  status ${p.status}  checks ${p.checks}  labels [${p.labels.join(",")}]   ${p.reason === "eligible to merge" ? p.reason : `not eligible: ${p.reason}`}`)].join("\n");
+    const text = [`plan   ${lines.join(", ")}`, ...j.explain.map((e) => `       ${e}`), "", ...j.prs.map((p) => `PR #${p.pr} → ${p.issue == null ? "?" : `#${p.issue}`}  status ${p.status}  checks ${p.checks}  labels [${p.labels.join(",")}]   ${p.reason === "eligible to merge" ? p.reason : `not eligible: ${p.reason}`}`)].join("\n");
+    $("nextText").innerHTML = text.split("\n").map((l) => linkRefs(esc(l))).join("\n");
   };
 
   // ---- Needs you: grouped by the action the owner takes ----
@@ -612,22 +700,23 @@
     const waits = r.board?.waiting ?? [];
     const by = (action) => owner.filter((o) => o.actions.includes(action)).sort(oldestFirst);
     const row = (age, title, sub, acts) => `<div class="it">${age}<div><div class="t">${title}</div>${sub ? `<div class="s">${sub}</div>` : ""}</div><div class="acts">${acts}</div></div>`;
-    const approve = by("approve_plan").map((o) => row(ageCell(o.since), `<span class="num">${link("issues", o.epic)}</span>${esc(o.title)}`, `plan drafted · ${link("issues", o.epic, "read the plan")}`, ownerButton(o.epic, "approve_plan")));
+    const withPr = (n, sub) => [prFor(r.board, n), sub].filter(Boolean).join(" · ");
+    const approve = by("approve_plan").map((o) => row(ageCell(o.since), `<span class="num">${link("issues", o.epic)}</span>${esc(o.title)}`, withPr(o.epic, `plan drafted · ${link("issues", o.epic, "read the plan")}`), ownerButton(o.epic, "approve_plan")));
     // An approved plan whose PR cannot merge (red checks, a conflict) has no button: the fix is on
     // the PR, so the row links there.
     const stuck = owner.filter((o) => o.planPr != null).sort(oldestFirst).map((o) => row(ageCell(o.since), `<span class="num">${link("issues", o.epic)}</span>${esc(o.title)}`, `<span>${esc(o.detail)}</span>`, repo ? `<a class="tag" href="${gh("pull", o.planPr)}" target="_blank" rel="noopener">Open PR ↗</a>` : ""));
     const signOff = by("sign_off").map((o) => {
       const p = phases.get(o.epic);
       const progress = p ? `<span class="mini"><span class="b"><i style="width:${p.tasksTotal ? Math.round((p.tasksDone / p.tasksTotal) * 100) : 0}%"></i></span>${p.tasksDone}/${p.tasksTotal} tasks</span><span>${usd(p.spendUsd)}</span>` : "";
-      return row(ageCell(o.since), `<span class="num">${link("issues", o.epic)}</span>${esc(o.title)}`, `${progress}${o.review ? `<span>review ${link("issues", o.review)}</span>` : ""}`, ownerButton(o.epic, "sign_off"));
+      return row(ageCell(o.since), `<span class="num">${link("issues", o.epic)}</span>${esc(o.title)}`, `${progress}${o.review ? `<span>review ${link("issues", o.review)}</span>` : ""}${prFor(r.board, o.epic) ? `<span>${prFor(r.board, o.epic)}</span>` : ""}`, ownerButton(o.epic, "sign_off"));
     });
     const plan = by("start_planning").map((o) => row('<div class="age">–</div>', `<span class="num">${link("issues", o.epic)}</span>${esc(o.title)}`, "", ownerButton(o.epic, "start_planning")));
     const tags = (n) => n.labels.map((l) => `<span class="tag${l === "blocked" ? " bad" : ""}">${esc(l)}</span>`).join("");
     const blocked = needs.filter((n) => n.labels.includes("blocked")).map((n) => {
       const why = waits.find((w) => w.subject === `#${n.issue}` && w.detail.startsWith(`#${n.issue} blocked`))?.detail.replace(`#${n.issue} blocked`, "").replace(/^:\s*/, "");
-      return row(ageCell(n.since), `<span class="num">${link("issues", n.issue)}</span>${esc(n.title)}`, `${tags(n)}${why ? `<span>${esc(why)}</span>` : ""}`, `<button type="button" data-unblock="${esc(n.issue)}">Unblock</button>`);
+      return row(ageCell(n.since), `<span class="num">${link("issues", n.issue)}</span>${esc(n.title)}`, `${tags(n)}${prFor(r.board, n.issue) ? `<span>${prFor(r.board, n.issue)}</span>` : ""}${why ? `<span>${linkRefs(esc(why))}</span>` : ""}`, `<button type="button" data-unblock="${esc(n.issue)}">Unblock</button>`);
     });
-    const answer = needs.filter((n) => !n.labels.includes("blocked")).map((n) => row(ageCell(n.since), `<span class="num">${link("issues", n.issue)}</span>${esc(n.title)}`, `${tags(n)}${n.phaseReview ? "<span>epic already closed</span>" : ""}`, repo ? `<a class="tag" href="${gh("issues", n.issue)}" target="_blank" rel="noopener">Open ↗</a>` : ""));
+    const answer = needs.filter((n) => !n.labels.includes("blocked")).map((n) => row(ageCell(n.since), `<span class="num">${link("issues", n.issue)}</span>${esc(n.title)}`, `${tags(n)}${prFor(r.board, n.issue) ? `<span>${prFor(r.board, n.issue)}</span>` : ""}${n.phaseReview ? "<span>epic already closed</span>" : ""}`, repo ? `<a class="tag" href="${gh("issues", n.issue)}" target="_blank" rel="noopener">Open ↗</a>` : ""));
     const counted = approve.length + stuck.length + signOff.length + blocked.length + answer.length;
     $("needsMeta").textContent = counted ? `${counted} waiting on you · oldest first in each group` : "";
     const html = [
@@ -653,9 +742,13 @@
     const clear = `<div class="banner ok"><span>Nothing stops new claims: no STOP file, preflight ok, ${esc(r.today?.count ?? 0)} of ${esc(r.today?.cap ?? 0)} sessions today</span></div>`;
     const depState = (w) => {
       const deps = [...w.detail.replace(/^.*waits on /, "").matchAll(/#(\d+)/g)].map((m) => Number(m[1]));
-      return deps.map((d) => `#${d} ${esc(issues.get(d)?.status ?? (issues.has(d) ? "off board" : "not open"))}`).join(" · ");
+      return deps.map((d) => `${link("issues", d)} ${esc(issues.get(d)?.status ?? (issues.has(d) ? "off board" : "not open"))}${prFor(r.board, d) ? ` ${prFor(r.board, d)}` : ""}`).join(" · ");
     };
-    const row = (w) => `<div class="wt"><span class="k"></span><div><div class="t">${w.detail.startsWith(w.subject) ? `${subjectLink(w.subject)}${esc(w.detail.slice(w.subject.length))}` : esc(w.detail)}</div>${w.kind === "dependency" ? `<div class="s">${depState(w)}</div>` : ""}</div><span class="since">${w.since ? `since ${t(w.since)}` : ""}</span></div>`;
+    const subjectPr = (w) => { const m = /^#(\d+)$/.exec(w.subject); return m ? prFor(r.board, Number(m[1]), issues.get(Number(m[1]))?.pr ?? null) : ""; };
+    const row = (w) => {
+      const sub = [w.kind === "dependency" ? depState(w) : "", subjectPr(w)].filter(Boolean).join(" · ");
+      return `<div class="wt"><span class="k"></span><div><div class="t">${w.detail.startsWith(w.subject) ? `${subjectLink(w.subject)}${linkRefs(esc(w.detail.slice(w.subject.length)))}` : linkRefs(esc(w.detail))}</div>${sub ? `<div class="s">${sub}</div>` : ""}</div><span class="since">${w.since ? `since ${t(w.since)}` : ""}</span></div>`;
+    };
     const groups = WAIT_GROUPS.map(([kind, title]) => group(title, "", "", rows.filter((w) => w.kind === kind).map(row))).join("");
     const needs = r.attention?.needsYou ?? 0;
     $("waitBody").innerHTML = `<div class="banners">${banners.length ? bannerHtml(banners) : clear}</div>${groups || '<div class="card empty">nothing else is pending</div>'}<div class="linkrow"><span>Items waiting on you are on the Needs you tab, not repeated here.</span><a href="#needs-you">Needs you · ${needs} →</a></div>`;
@@ -715,11 +808,13 @@
     if (nextClaim === i.issue) out.push("next to claim");
     const failed = pipe && ["build", "review", "validate"].find((s) => pipe.stages[s] === "failed");
     if (failed) out.push(`${failed === "validate" ? "validator" : failed} failed${pipe.fixRound > 1 ? ` · fix round ${pipe.fixRound}` : ""}`);
-    return out.map((h) => `<span>${esc(h)}</span>`).join("");
+    return out.map((h) => `<span>${linkRefs(esc(h))}</span>`).join("");
   }
   function renderBoard(r) {
     const all = r.board?.issues ?? [];
-    const groups = r.board?.groups ?? [];
+    // The remembered active phase goes first; every other group keeps the tick's order.
+    const activeKey = r.activePhase ? `epic:${r.activePhase.epic}` : null;
+    const groups = [...(r.board?.groups ?? [])].sort((a, b) => (b.key === activeKey) - (a.key === activeKey));
     const phases = new Map((r.board?.phases ?? []).map((p) => [p.epic, p]));
     const pipeline = new Map((r.board?.pipeline ?? []).map((p) => [p.issue, p]));
     const claim = (r.lastPlan ?? []).map((a) => /^claim#(\d+)$/.exec(a)).find(Boolean);
@@ -739,18 +834,18 @@
       const facts = p
         ? `<span class="mini"><span class="b"><i style="width:${p.tasksTotal ? Math.round((p.tasksDone / p.tasksTotal) * 100) : 0}%"></i></span>${p.tasksDone} of ${p.tasksTotal} done</span><span>${usd(p.spendUsd)} · ${p.sessions} sessions</span><span>${p.medianMergeMinutes === null ? "no merge yet" : `median ${mins(p.medianMergeMinutes)} claim→merge`}</span>`
         : rows.length ? `<span>${rows.length} open</span>` : "<span>no tasks yet</span>";
-      const head = `<div class="eph"><div>${g.phase !== null ? `<div class="k">Phase ${esc(g.phase)}</div>` : ""}<div class="t">${g.epic !== null ? `<span class="num">${link("issues", g.epic)}</span>` : ""}${esc(g.title)}</div></div><div class="right">${stateLabel ? `<span class="tag ${stateCls}">${esc(stateLabel)}</span>` : ""}${g.paused ? '<span class="tag warn">Paused</span>' : ""}${g.kind === "epic" ? ownerButton(g.epic, g.paused ? "unpause" : "pause") : ""}</div><div class="facts">${facts}</div></div>`;
+      const head = `<div class="eph"><div>${g.phase !== null ? `<div class="k">Phase ${esc(g.phase)}</div>` : ""}<div class="t">${g.epic !== null ? `<span class="num">${link("issues", g.epic)}</span>` : ""}${esc(g.title)}</div></div><div class="right">${g.key === activeKey ? `<span class="act-pill"><span class="d"></span>Active${r.current && r.current.issue === r.activePhase.issue ? ` · ${link("issues", r.current.issue)} running` : ""}</span>` : ""}${stateLabel ? `<span class="tag ${stateCls}">${esc(stateLabel)}</span>` : ""}${g.paused ? '<span class="tag warn">Paused</span>' : ""}${g.kind === "epic" ? ownerButton(g.epic, g.paused ? "unpause" : "pause") : ""}</div><div class="facts">${facts}</div></div>`;
       const table = rows.length
         ? `<div class="tk head"><span>Issue</span><span>Status</span><span>PR</span><span>Model</span><span>Effort</span></div>${rows.map((i) => {
             const labels = i.labels.map((l) => `<span class="lbl-chip${l === "blocked" ? " bad" : ""}">${esc(l)}</span>`).join("");
             const status = i.status === null ? '<span class="st off">Off board</span>' : `<span class="st ${STATUS_CLASS[i.status] ?? ""}">${esc(i.status)}</span>`;
-            return `<div class="tk"><div><div class="tt"><span class="num">${link("issues", i.issue)}</span>${esc(i.title)}</div><div class="sub">${labels}${hintsFor(i, nextClaim, pipeline.get(i.issue))}</div></div>${status}<span class="pr mono">${i.pr ? link("pull", i.pr) : "–"}</span>${picker(i, "model")}${picker(i, "effort")}</div>`;
+            return `<div class="tk"><div><div class="tt"><span class="num">${link("issues", i.issue)}</span>${esc(i.title)}</div><div class="sub">${labels}${hintsFor(i, nextClaim, pipeline.get(i.issue))}</div></div>${status}<span class="pr mono">${prFor(r.board, i.issue, i.pr, true) || "–"}</span>${picker(i, "model")}${picker(i, "effort")}</div>`;
           }).join("")}`
         : "";
       const done = showDone && g.doneTasks.length
-        ? `<div class="done-row"><button type="button" data-done="${esc(g.key)}">${openDone.has(g.key) ? "▾" : "▸"} ${g.doneTasks.length} done</button>${openDone.has(g.key) ? `<div class="nums">${g.doneTasks.map((n) => link("issues", n)).join("")}</div>` : ""}</div>`
+        ? `<div class="done-row"><button type="button" data-done="${esc(g.key)}">${openDone.has(g.key) ? "▾" : "▸"} ${g.doneTasks.length} done</button>${openDone.has(g.key) ? `<div class="nums">${g.doneTasks.map((n) => `<span>${link("issues", n)}${prFor(r.board, n) ? ` · ${prFor(r.board, n)}` : ""}</span>`).join("")}</div>` : ""}</div>`
         : "";
-      return `<div class="card ep${g.kind === "closed" ? " closed" : ""}">${head}${table}${done}</div>`;
+      return `<div class="card ep${g.kind === "closed" ? " closed" : ""}${g.key === activeKey ? " active" : ""}">${head}${table}${done}</div>`;
     }).join("");
     const el = $("boardBody");
     el.innerHTML = cards || `<div class="card empty">${r.board ? "no open issues match" : "the board appears after the first tick"}</div>`;
@@ -855,7 +950,7 @@
     const shown = showAllTasks ? h.byIssue : h.byIssue.slice(0, 10);
     const rows = shown.map((x) => {
       const open = openSessionRows.has(x.issue);
-      const head = `<tr class="row" data-row="${esc(x.issue)}" tabindex="0"><td>${open ? "▾" : "▸"} <span class="num">${link("issues", x.issue)}</span>${x.title === `#${x.issue}` ? "" : esc(x.title)}</td><td class="roles-col">${x.roles.map((ro) => `<span class="tag">${esc(ro)}</span>`).join(" ")}</td><td class="n">${x.sessions}</td><td>${esc(x.lastAt.slice(0, 10))}</td><td><div class="costc"><span class="b"><i style="width:${(x.costUsd / maxCost) * 100}%"></i></span><span class="v">${usd(x.costUsd)}</span></div></td></tr>`;
+      const head = `<tr class="row" data-row="${esc(x.issue)}" tabindex="0"><td>${open ? "▾" : "▸"} <span class="num">${link("issues", x.issue)}</span>${x.title === `#${x.issue}` ? "" : esc(x.title)}${prFor(r?.board, x.issue) ? ` <span class="muted">· ${prFor(r?.board, x.issue)}</span>` : ""}</td><td class="roles-col">${x.roles.map((ro) => `<span class="tag">${esc(ro)}</span>`).join(" ")}</td><td class="n">${x.sessions}</td><td>${esc(x.lastAt.slice(0, 10))}</td><td><div class="costc"><span class="b"><i style="width:${(x.costUsd / maxCost) * 100}%"></i></span><span class="v">${usd(x.costUsd)}</span></div></td></tr>`;
       const subs = open
         ? x.entries.map((e) => `<tr class="sub"><td>${esc(e.t.slice(0, 16).replace("T", " "))}</td><td class="roles-col">${esc(e.role)} · ${esc(family(e.model))} · ${esc(e.turns)} turns</td><td class="n"><span class="oc ${outcomeClass(e.outcome)}">${esc(e.outcome)}</span></td><td><button type="button" class="ghost small" data-feed="${esc(e.sessionId)}">View feed</button></td><td class="n mono">${usd(e.costUsd)}</td></tr>`).join("")
         : "";
