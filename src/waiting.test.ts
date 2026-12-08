@@ -426,6 +426,8 @@ describe("prerequisites in Waiting", () => {
       detail: "prerequisite for epic #1: Credentials file",
       since: expect.any(String),
     });
+    // The generic needs-owner loop must not list it a second time.
+    expect(items.filter((i) => i.subject === "#42")).toHaveLength(1);
   });
   it("adds the last check failure, and lists nothing for a closed one", () => {
     const failed = prerequisite({

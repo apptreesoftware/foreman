@@ -975,14 +975,13 @@ describe("execute", () => {
     expect(order.indexOf("arm task")).toBeGreaterThan(-1);
   });
 
-  it("apply_plan does not file a prerequisite a retry already filed, open or closed", async () => {
+  it("apply_plan does not file a prerequisite a retry already filed", async () => {
     const already = issue({
       number: 850,
       title: "Credentials file",
       body: "Put it in the clone.\n\nPrerequisite for: #200",
       labels: ["needs-owner", "prerequisite"],
-      state: "CLOSED",
-      status: "Done",
+      status: "Backlog",
     });
     const { gh } = fakeGh([epic200(), already]);
     const created: string[] = [];

@@ -66,7 +66,7 @@ describe("check comments", () => {
     );
     expect(checkFmt.failed("mac-a", 2, "")).toBe("prerequisite check failed on mac-a: exit 2");
   });
-  it("reads the newest failure's first line, and nothing after a pass", () => {
+  it("reads the newest failure's first line, and nothing when no check has failed", () => {
     const failed = comment(checkFmt.failed("mac-a", 1, "old"), hoursAgo(3));
     const failedAgain = comment(checkFmt.failed("mac-a", 2, "new"), hoursAgo(1));
     expect(lastCheckFailure([failed, failedAgain])).toBe(
