@@ -5,6 +5,7 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -23,7 +24,7 @@ import { log } from "./log.ts";
 import { writeSessionFiles } from "./prompts.ts";
 import { REPO_DIRNAME, type RepoConfig } from "./repo-config.ts";
 import { appendSession, readSessions, type SessionLogEntry } from "./sessions.ts";
-import type { DoctorState } from "./state-file.ts";
+import { type DoctorReportFile, DoctorReportFileSchema, type DoctorState } from "./state-file.ts";
 
 export type { DoctorState } from "./state-file.ts";
 
@@ -503,6 +504,7 @@ export function matchingRule(command: string, rules: string[]): string | null {
   return null;
 }
 
+/** Keep in step with `DoctorReportFileSchema` in state-file.ts, which persists this shape. */
 export interface DoctorReport {
   /** The probe session's id; null when no session ran (nothing to test, or it failed to start). */
   sessionId: string | null;
@@ -679,7 +681,7 @@ export function coveredReason(command: string): string {
   return COVERED_REASONS.unknown;
 }
 
-function adviceFor(command: string, allow: string[], deny: string[]): string[] {
+export function adviceFor(command: string, allow: string[], deny: string[]): string[] {
   const { parts, denyRules, uncovered, skipped, allowRule } = partVerdicts(command, allow, deny);
   const lines = denyRules.map(
     (rule) => `denied by rule ${rule}; a deny rule wins, an allow line cannot help`,
@@ -746,6 +748,46 @@ export function uniqueRules(r: DoctorReport): UniqueRules {
       b.commands - a.commands || COVERED_ORDER.indexOf(a.reason) - COVERED_ORDER.indexOf(b.reason),
   );
   return { allow: sorted(allow), deny: sorted(deny), covered: byCause };
+}
+
+/** What `GET /api/doctor` serves: the page renders this and never matches rules itself. */
+export interface DoctorPage {
+  /** From state.json: the hash the daemon expects now, and whether a run is pending (ranAt null). */
+  current: DoctorState | null;
+  saved: {
+    hash: string;
+    ranAt: string;
+    /** True when the daemon's inputs changed since this report ran: shown, but labelled. */
+    stale: boolean;
+    report: Omit<DoctorReport, "results"> & {
+      results: Array<CandidateResult & { advice: string[] }>;
+    };
+    unique: UniqueRules;
+  } | null;
+}
+
+export function describeDoctorPage(
+  current: DoctorState | null,
+  file: DoctorReportFile | null,
+): DoctorPage {
+  if (!file) return { current, saved: null };
+  const r = file.report;
+  return {
+    current,
+    saved: {
+      hash: file.hash,
+      ranAt: file.ranAt,
+      stale: current !== null && current.hash !== file.hash,
+      report: {
+        ...r,
+        results: r.results.map((x) => ({
+          ...x,
+          advice: x.verdict === "denied" ? adviceFor(x.command, r.allow, r.deny) : [],
+        })),
+      },
+      unique: uniqueRules(r),
+    },
+  };
 }
 
 const DISPLAY_WIDTH = 110;
@@ -1133,6 +1175,32 @@ function untrust(cwd: string, claudeJson: string): void {
   }
 }
 
+/** Where the daemon keeps its last full doctor report; the page reads it, the CLI never writes it. */
+export function doctorReportPath(stateDir: string): string {
+  return join(stateDir, "doctor", "report.json");
+}
+
+/** Write to a temp file then rename, so a reader never sees a partial file. */
+export function writeDoctorReport(stateDir: string, file: DoctorReportFile): void {
+  mkdirSync(join(stateDir, "doctor"), { recursive: true });
+  const p = doctorReportPath(stateDir);
+  const tmp = `${p}.tmp`;
+  writeFileSync(tmp, `${JSON.stringify(file, null, 2)}\n`);
+  renameSync(tmp, p);
+}
+
+/** Null for a missing, unparsable or off-schema file: the page then says "no run yet". */
+export function readDoctorReport(stateDir: string): DoctorReportFile | null {
+  const p = doctorReportPath(stateDir);
+  if (!existsSync(p)) return null;
+  try {
+    const parsed = DoctorReportFileSchema.safeParse(JSON.parse(readFileSync(p, "utf8")));
+    return parsed.success ? parsed.data : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Starts a run when the inputs changed since the last one, and never awaits it: the tick goes
  * on. The hash is recorded first, so one bad run does not start another every tick; the summary
@@ -1143,6 +1211,8 @@ export function scheduleDoctor(o: {
   hash: string;
   now: () => string;
   run: () => Promise<DoctorReport>;
+  /** Receives the accepted report and its `ranAt`; absent, only the counts are kept. */
+  save?: (r: DoctorReport, ranAt: string) => void;
 }): boolean {
   if (o.state.get().doctor?.hash === o.hash) return false;
   const pending: DoctorState = {
@@ -1172,15 +1242,18 @@ export function scheduleDoctor(o: {
         log("info", "doctor interrupted; will retry on next start", { hash: o.hash.slice(0, 12) });
         return;
       }
+      const ranAt = o.now();
       o.state.patch({
-        doctor: {
-          ...pending,
-          ...summarize(r),
-          ranAt: o.now(),
-          sessionId: r.sessionId,
-          error: r.error,
-        },
+        doctor: { ...pending, ...summarize(r), ranAt, sessionId: r.sessionId, error: r.error },
       });
+      try {
+        o.save?.(r, ranAt);
+      } catch (err) {
+        // The counts in state.json are already right; only the full report for the page is lost.
+        log("warn", "doctor report not saved", {
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
       log("info", "doctor finished", { ...summarize(r), error: r.error, sessionId: r.sessionId });
     },
     (err) => {

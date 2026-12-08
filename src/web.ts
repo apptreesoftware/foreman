@@ -5,6 +5,7 @@ import { type AddressInfo, isIP } from "node:net";
 import { join } from "node:path";
 import { z } from "zod";
 import type { WebAuth } from "./config.ts";
+import type { DoctorPage } from "./doctor.ts";
 import { FEED_LIMIT_DEFAULT, type FeedEntry, isSessionId } from "./feed.ts";
 import { log } from "./log.ts";
 import type { NextReport } from "./next.ts";
@@ -56,6 +57,8 @@ export interface WebDeps {
   setModel: (model: string) => Promise<string>;
   /** Spend and sessions from `sessions.log` over a range already checked by `parseRange`. */
   sessions: (range: SessionRange) => SessionHistory;
+  /** The daemon's last doctor run in full, for the Doctor tab; read from disk on each call. */
+  doctor: () => DoctorPage;
   /** Saves the page's color theme for this instance; the name has already passed `ThemeSchema`. */
   setTheme: (theme: ThemeName) => Promise<string>;
   /** Sets the daily session cap the next tick enforces; null clears the override. */
@@ -202,6 +205,7 @@ export function createWebServer(d: WebDeps): http.Server {
         if (!range) return json(res, 400, { ok: false, error: "bad range" });
         return json(res, 200, d.sessions(range));
       }
+      if (req.method === "GET" && url === "/api/doctor") return json(res, 200, d.doctor());
       if (url === "/api/owner") {
         if (req.method !== "POST") return json(res, 405, { ok: false, error: "POST only" });
         const parsed = OwnerRequestSchema.safeParse(await readJson(req));

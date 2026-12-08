@@ -12,14 +12,17 @@ import {
   type DoctorDeps,
   type DoctorReport,
   deniedCommandsFromTranscript,
+  describeDoctorPage,
   doctorArgs,
   doctorHash,
   doctorPrompt,
+  doctorReportPath,
   doctorStateLine,
   EXPANSION_ADVICE,
   exitCodeFor,
   matchingRule,
   NEVER_STUBBED,
+  readDoctorReport,
   rejectReason,
   renderReport,
   renderUnique,
@@ -32,6 +35,7 @@ import {
   summarize,
   UNSTUBBED_CODE_ADVICE,
   uniqueRules,
+  writeDoctorReport,
   writeStubs,
 } from "./doctor.ts";
 import { realExec } from "./exec.ts";
@@ -1604,5 +1608,112 @@ describe("scheduleDoctor", () => {
     expect(scheduleDoctor({ state: st, hash: "h2", now: () => "x", run: boom })).toBe(true);
     await new Promise((r) => setTimeout(r, 0));
     expect(st.read()).toMatchObject({ hash: "h2", ranAt: "x", error: "boom" });
+  });
+  it("hands the report to save on success, never on a superseded or failed run", async () => {
+    const st = store();
+    const saved: Array<{ r: DoctorReport; ranAt: string }> = [];
+    const save = (r: DoctorReport, ranAt: string) => saved.push({ r, ranAt });
+    const resolvers: Array<(r: DoctorReport) => void> = [];
+    const run = () =>
+      new Promise<DoctorReport>((r) => {
+        resolvers.push(r);
+      });
+    scheduleDoctor({ state: st, hash: "h1", now: () => "t1", run, save });
+    scheduleDoctor({ state: st, hash: "h2", now: () => "t2", run, save });
+    resolvers[0]?.(report());
+    await new Promise((r) => setTimeout(r, 0));
+    expect(saved).toEqual([]);
+    const ok = report({ results: [{ command: "a", source: "s", verdict: "allowed" }] });
+    resolvers[1]?.(ok);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(saved).toEqual([{ r: ok, ranAt: "t2" }]);
+    // A thrown run records the error in state and saves nothing.
+    scheduleDoctor({
+      state: st,
+      hash: "h3",
+      now: () => "t3",
+      run: () => Promise.reject(new Error("boom")),
+      save,
+    });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(st.read()).toMatchObject({ hash: "h3", error: "boom" });
+    expect(saved).toHaveLength(1);
+  });
+  it("a save that throws is a warning, never an unhandled rejection", async () => {
+    const st = store();
+    let resolve: (r: DoctorReport) => void = () => {};
+    const run = () =>
+      new Promise<DoctorReport>((r) => {
+        resolve = r;
+      });
+    const save = () => {
+      throw new Error("disk full");
+    };
+    scheduleDoctor({ state: st, hash: "h1", now: () => "t1", run, save });
+    resolve(report({ results: [{ command: "a", source: "s", verdict: "allowed" }] }));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(st.read()).toMatchObject({ hash: "h1", ranAt: "t1", allowed: 1, error: null });
+  });
+});
+
+describe("doctor report file", () => {
+  it("round-trips a report with its hash and time", () => {
+    const dir = mkdtempSync(join(tmpdir(), "tt-doctor-file-"));
+    const r = report({ results: [{ command: "yarn lint", source: "checks", verdict: "denied" }] });
+    writeDoctorReport(dir, { hash: "h1", ranAt: "2026-12-02T10:00:00.000Z", report: r });
+    expect(doctorReportPath(dir)).toBe(join(dir, "doctor", "report.json"));
+    expect(readDoctorReport(dir)).toEqual({
+      hash: "h1",
+      ranAt: "2026-12-02T10:00:00.000Z",
+      report: r,
+    });
+    expect(existsSync(`${doctorReportPath(dir)}.tmp`)).toBe(false);
+  });
+  it("reads null when the file is missing, unparsable or off-schema", () => {
+    const dir = mkdtempSync(join(tmpdir(), "tt-doctor-file-"));
+    expect(readDoctorReport(dir)).toBeNull();
+    mkdirSync(join(dir, "doctor"), { recursive: true });
+    writeFileSync(doctorReportPath(dir), "{not json");
+    expect(readDoctorReport(dir)).toBeNull();
+    writeFileSync(doctorReportPath(dir), JSON.stringify({ hash: "h", ranAt: "t", report: {} }));
+    expect(readDoctorReport(dir)).toBeNull();
+  });
+});
+
+describe("describeDoctorPage", () => {
+  const current = {
+    hash: "h2",
+    ranAt: "t2",
+    denied: 1,
+    allowed: 0,
+    untested: 1,
+    rejected: 0,
+    sessionId: "7f1c0000-0000-0000-0000-000000000000",
+    error: null,
+  };
+  it("joins state with the saved file and adds rules and per-command advice", () => {
+    const r = report({
+      results: [
+        { command: "yarn lint", source: "checks", verdict: "denied" },
+        { command: "acme use dev", source: "doctor.commands", verdict: "denied" },
+        { command: "git status", source: "doctor.commands", verdict: "untested" },
+      ],
+    });
+    const page = describeDoctorPage(current, { hash: "h2", ranAt: "t2", report: r });
+    expect(page.current).toEqual(current);
+    expect(page.saved?.stale).toBe(false);
+    expect(page.saved?.unique.allow).toEqual([{ rule: "Bash(yarn lint:*)", commands: 1 }]);
+    expect(page.saved?.unique.deny).toEqual([{ rule: "Bash(acme use *)", commands: 1 }]);
+    expect(page.saved?.report.results.map((x) => x.advice)).toEqual([
+      ['add to .foreman/settings.json allow:  "Bash(yarn lint:*)"'],
+      ["denied by rule Bash(acme use *); a deny rule wins, an allow line cannot help"],
+      [],
+    ]);
+  });
+  it("marks a file from another hash stale, and copes with no file or no state", () => {
+    const page = describeDoctorPage(current, { hash: "h1", ranAt: "t1", report: report() });
+    expect(page.saved?.stale).toBe(true);
+    expect(describeDoctorPage(current, null)).toEqual({ current, saved: null });
+    expect(describeDoctorPage(null, null)).toEqual({ current: null, saved: null });
   });
 });

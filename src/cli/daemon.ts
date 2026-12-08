@@ -2,6 +2,7 @@ import { existsSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { loadConfig } from "../config.ts";
 import { Controller, Mutex } from "../control.ts";
+import { describeDoctorPage, readDoctorReport } from "../doctor.ts";
 import { realExec } from "../exec.ts";
 import { readFeed } from "../feed.ts";
 import { GitHub } from "../github.ts";
@@ -237,6 +238,7 @@ export async function runDaemon(
       return `${cmd} requested; STOP file present`;
     },
     feed: (session, limit) => readFeed(STATE_DIR, session, limit),
+    doctor: () => describeDoctorPage(store.get().doctor, readDoctorReport(STATE_DIR)),
     setModel: async (model) => {
       // Read per dispatch by runRole's modelFor(), so a session already running keeps the model it
       // started with and the next one picks this up — no restart.
