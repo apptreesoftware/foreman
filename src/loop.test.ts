@@ -993,6 +993,42 @@ describe("execute", () => {
     await execute({ type: "apply_plan", epic: 200 }, planCtx(gh, planWithPrerequisites));
     expect(created).toEqual(["Limited-rights test user", "t1"]);
   });
+  describe("a prerequisite a retry already filed", () => {
+    const filed = (over: Partial<Issue>) =>
+      issue({
+        number: 850,
+        title: "Credentials file",
+        body: "Put it in the clone.\n\nPrerequisite for: #200",
+        labels: ["needs-owner", "prerequisite"],
+        status: "Backlog",
+        ...over,
+      });
+    const run = async (already: Issue) => {
+      const { gh, calls } = fakeGh([epic200(), already]);
+      gh.addToProject = async (n) => {
+        calls.push(`addToProject ${n}`);
+        return `PVTI_${n}`;
+      };
+      await execute({ type: "apply_plan", epic: 200 }, planCtx(gh, planWithPrerequisites));
+      return calls;
+    };
+
+    it("is added to the board when the first attempt never got it there", async () => {
+      const calls = await run(filed({ itemId: null, status: null }));
+      expect(calls).toContain("addToProject 850");
+      expect(calls).toContain("setStatus PVTI_850 Backlog");
+    });
+    it("is left alone when it is already on the board", async () => {
+      const calls = await run(filed({ itemId: "PVTI_850" }));
+      expect(calls).not.toContain("addToProject 850");
+      expect(calls.some((c) => c.startsWith("setStatus PVTI_850"))).toBe(false);
+    });
+    it("is left alone when it is closed", async () => {
+      const calls = await run(filed({ itemId: null, status: null, state: "CLOSED" }));
+      expect(calls).not.toContain("addToProject 850");
+    });
+  });
+
   it("apply_plan fills each task's placeholders with the numbers its issues got", async () => {
     // Two PRs opened between the draft and the apply: the tasks land on #282 and #283, not on
     // whatever the planner would have predicted.

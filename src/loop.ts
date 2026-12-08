@@ -1009,8 +1009,14 @@ async function applyPlan(ctx: Ctx, epicNumber: number, snapshot?: Snapshot): Pro
   // re-file one the owner closed between a failed apply and its retry; that window is the
   // few minutes of one retry, and the cost is a duplicate issue the owner closes.
   for (const p of prerequisites) {
-    const filed = issues.some((i) => i.title === p.title && prerequisiteFor(i.body) === epicNumber);
-    if (filed) continue;
+    const filed = issues.find((i) => i.title === p.title && prerequisiteFor(i.body) === epicNumber);
+    if (filed) {
+      // An earlier attempt can have created the issue and died before it reached the board; an
+      // open one with no board item would otherwise stay off the board for good.
+      if (filed.state === "OPEN" && filed.itemId === null)
+        await gh.setStatus(await gh.addToProject(filed.number), "Backlog");
+      continue;
+    }
     const number = await gh.createIssue({
       title: p.title,
       body: prerequisiteBody(p.body, epicNumber),
