@@ -239,3 +239,7 @@ describe("ensureWorktreesIgnored", () => {
     expect(ensureWorktreesIgnored(other)).toBe(false);
   });
 });
+
+it("init creates the prerequisite label", () => {
+  expect(LABELS.map((l) => l.name)).toContain("prerequisite");
+});

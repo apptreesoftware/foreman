@@ -17,6 +17,11 @@ export const LABELS: readonly LabelSpec[] = [
   { name: "blocked", color: "B60205", description: "Cannot proceed; the reason is in a comment" },
   { name: "needs-owner", color: "FBCA04", description: "Waiting on the owner" },
   { name: "decision", color: "FBCA04", description: "A question a role session could not answer" },
+  {
+    name: "prerequisite",
+    color: "FBCA04",
+    description: "Something the owner must supply before a phase's tasks can start",
+  },
   { name: "plan-approved", color: "0E8A16", description: "The owner approved the drafted plan" },
   { name: "signed-off", color: "0E8A16", description: "The owner signed the phase off" },
   { name: "foreman:pause", color: "D93F0B", description: "No new claims under this epic" },
