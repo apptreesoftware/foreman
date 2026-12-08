@@ -1,5 +1,6 @@
-import type { MergeRecord } from "./sessions.ts";
-import type { IssuePr } from "./state-file.ts";
+import { parseClosesIssue } from "./github.ts";
+import type { MergeRecord, SessionLogEntry } from "./sessions.ts";
+import type { Board, IssuePr } from "./state-file.ts";
 import type { Snapshot } from "./types.ts";
 
 /**
@@ -21,4 +22,44 @@ export function issuePrs(
   for (const p of [...s.prs, ...(s.offTargetPRs ?? []), ...(s.draftPRs ?? [])])
     if (p.issue !== null) out[String(p.issue)] = { pr: p.number, draft: p.isDraft, open: true };
   return out;
+}
+
+/**
+ * The issues the page shows whose PR is still unknown and was never looked up: closed phase
+ * tasks, done tasks under a Board group, and the issues in `sessions.log`. Open issues are left
+ * to the snapshot, so a remembered "none" is only ever written for a closed issue.
+ */
+export function prLookupWanted(
+  board: Board,
+  s: Snapshot,
+  sessions: SessionLogEntry[],
+  lookup: Record<string, number | null>,
+): number[] {
+  const open = new Set(s.issues.filter((i) => i.state === "OPEN").map((i) => i.number));
+  const shown = [
+    ...board.phases.flatMap((p) => p.tasks.filter((t) => t.closed).map((t) => t.issue)),
+    ...board.groups.flatMap((g) => g.doneTasks),
+    ...sessions.map((e) => e.issue),
+  ];
+  const wanted = new Set(
+    shown.filter((n) => !open.has(n) && !(String(n) in board.issuePrs) && !(String(n) in lookup)),
+  );
+  return [...wanted].sort((a, b) => a - b);
+}
+
+/**
+ * Places each wanted issue's merged PR: the issue a PR body closes, else the `feat/<issue>-`
+ * branch it came from. The newest PR wins; a wanted issue with none is recorded as `null`.
+ */
+export function resolveLookup(
+  wanted: number[],
+  merged: Array<{ number: number; body: string; headRefName: string }>,
+): Record<string, number | null> {
+  const found = new Map<number, number>();
+  for (const p of merged) {
+    const branch = /^feat\/(\d+)-/.exec(p.headRefName);
+    const n = parseClosesIssue(p.body) ?? (branch ? Number(branch[1]) : null);
+    if (n !== null) found.set(n, Math.max(p.number, found.get(n) ?? 0));
+  }
+  return Object.fromEntries(wanted.map((n) => [String(n), found.get(n) ?? null]));
 }

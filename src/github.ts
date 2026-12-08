@@ -423,6 +423,33 @@ export class GitHub {
     }));
   }
 
+  /**
+   * Recently merged PRs, newest first, for placing a done task's PR the snapshot and
+   * `merges.log` cannot: merged by hand, by another Mac, or before the log existed. Called only
+   * when such a task is shown and its PR was never looked up.
+   */
+  async listMergedPRs(): Promise<Array<{ number: number; body: string; headRefName: string }>> {
+    const raw = JSON.parse(
+      await this.gh([
+        "pr",
+        "list",
+        "--repo",
+        this.cfg.repo,
+        "--state",
+        "merged",
+        "--limit",
+        "1000",
+        "--json",
+        "number,body,headRefName",
+      ]),
+    ) as Array<{ number: number; body?: string; headRefName?: string }>;
+    return raw.map((p) => ({
+      number: p.number,
+      body: p.body ?? "",
+      headRefName: p.headRefName ?? "",
+    }));
+  }
+
   /** One PR's base and head branch: what a builder's `pr_opened` is checked against. */
   async prRefs(n: number): Promise<{ baseRefName: string; headRefName: string }> {
     const p = JSON.parse(
@@ -820,6 +847,7 @@ export type GitHubApi = Pick<
   | "getIssue"
   | "listClosedDecisions"
   | "listOpenPRs"
+  | "listMergedPRs"
   | "prRefs"
   | "subIssues"
   | "branchLastCommitAt"

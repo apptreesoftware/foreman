@@ -34,6 +34,7 @@ import { appendFeed, type FeedEntry } from "./feed.ts";
 import { effortOf, type GitHubApi, modelOf, phaseOf } from "./github.ts";
 import type { HookName, HookResult } from "./hooks.ts";
 import { fileHookLog, parseSessionEnv, runHook } from "./hooks.ts";
+import { prLookupWanted, resolveLookup } from "./issue-prs.ts";
 import { fmt, openClaim, parseClaim, planAppliedAt } from "./ledger.ts";
 import { log } from "./log.ts";
 import { createNotifier, type NotifyPort, noopNotify } from "./notify.ts";
@@ -71,6 +72,7 @@ import {
 } from "./sessions.ts";
 import { plan } from "./state.ts";
 import {
+  type Board,
   type CurrentSession,
   EFFORT_DEFAULT_LEVEL,
   type EffortLevel,
@@ -291,6 +293,34 @@ export async function buildSnapshot(ctx: Ctx): Promise<Snapshot> {
     offTargetPRs,
     draftPRs,
   };
+}
+
+/**
+ * Places the merged PR of each shown done task the board could not: one `gh pr list --state
+ * merged` read, only when such a task exists. Found PRs go straight onto `board.issuePrs`; every
+ * looked-up issue is remembered, a miss as null, so no issue is asked about twice. A failed read
+ * remembers nothing, and the next tick tries again.
+ */
+async function lookUpMergedPRs(
+  ctx: Ctx,
+  board: Board,
+  s: Snapshot,
+  sessions: SessionLogEntry[],
+  prLookup: Record<string, number | null>,
+): Promise<Record<string, number | null>> {
+  const wanted = prLookupWanted(board, s, sessions, prLookup);
+  if (!wanted.length) return prLookup;
+  try {
+    const found = resolveLookup(wanted, await ctx.gh.listMergedPRs());
+    for (const [n, pr] of Object.entries(found))
+      if (pr !== null) board.issuePrs[n] = { pr, draft: false, open: false };
+    return { ...prLookup, ...found };
+  } catch (err) {
+    log("warn", "merged PR lookup failed", {
+      error: err instanceof Error ? err.message : String(err),
+    });
+    return prLookup;
+  }
 }
 
 async function setStatus(ctx: Ctx, issue: Issue, status: Issue["status"] & string): Promise<void> {
@@ -1362,15 +1392,17 @@ export async function runOnce(ctx: Ctx): Promise<TickOutcome> {
       todayCount: today.count,
       cap: capFor(ctx),
     },
-    { sessions, merges: readMerges(ctx.stateDir) },
+    { sessions, merges: readMerges(ctx.stateDir), prLookup: ctx.state?.get().prLookup },
     ctx.repo,
   );
   if (ctx.state) {
     const st = ctx.state.get();
+    const prLookup = await lookUpMergedPRs(ctx, board, snapshot, sessions, st.prLookup ?? {});
     ctx.state.patch({
       lastPlan: names,
       board,
       activePhase: nextActivePhase(st.activePhase, board, st.current),
+      prLookup,
     });
   }
   const afterReads = await graphqlBudget(ctx.exec);

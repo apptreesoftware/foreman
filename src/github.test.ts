@@ -366,6 +366,38 @@ describe("GitHub reads", () => {
     expect((await gh.listIssues())[0]?.status).toBe("Backlog");
     expect((await gh.listIssues())[0]?.status).toBe("Ready");
   });
+  it("listMergedPRs reads up to 1000 merged PRs", async () => {
+    const calls: string[][] = [];
+    const exec: Exec = async (cmd, args) => {
+      calls.push([cmd, ...args]);
+      return {
+        code: 0,
+        stdout:
+          '[{"number":40,"body":"Closes #2","headRefName":"feat/2-x","title":"t"},{"number":41,"body":"","headRefName":"feat/5-y"}]',
+        stderr: "",
+      };
+    };
+    const gh = new GitHub(cfg, exec, false);
+    expect(await gh.listMergedPRs()).toEqual([
+      { number: 40, body: "Closes #2", headRefName: "feat/2-x" },
+      { number: 41, body: "", headRefName: "feat/5-y" },
+    ]);
+    expect(calls).toEqual([
+      [
+        "gh",
+        "pr",
+        "list",
+        "--repo",
+        cfg.repo,
+        "--state",
+        "merged",
+        "--limit",
+        "1000",
+        "--json",
+        "number,body,headRefName",
+      ],
+    ]);
+  });
   it("reads sub-issues", async () => {
     const gh = new GitHub(cfg, fakeExec([]), false);
     expect(await gh.subIssues(124)).toEqual([

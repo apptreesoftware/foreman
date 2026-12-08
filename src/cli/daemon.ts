@@ -168,6 +168,7 @@ export async function runDaemon(
       doctor: previous?.doctor?.ranAt ? previous.doctor : null,
       // The Board keeps the last active phase on top across a restart.
       activePhase: previous?.activePhase ?? null,
+      prLookup: previous?.prLookup ?? {},
     }),
   );
   // `go` is the owner overruling a usage-limit pause (the limit was raised, or it reset early):

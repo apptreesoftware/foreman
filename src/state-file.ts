@@ -393,6 +393,11 @@ export const ForemanStateSchema = z.object({
   doctor: DoctorStateSchema.nullable().default(null),
   /** Remembered across restarts; older state.json files predate it and read as null. */
   activePhase: ActivePhaseSchema.nullable().default(null),
+  /**
+   * Merged PRs the loop looked up for done tasks the snapshot and `merges.log` could not place:
+   * issue number → PR, or null for "looked up, none". Each issue is looked up once.
+   */
+  prLookup: z.record(z.string(), z.number().int().nullable()).default({}),
 });
 export type ForemanState = z.infer<typeof ForemanStateSchema>;
 
@@ -419,6 +424,7 @@ export function initialState(o: {
   doctor?: DoctorState | null;
   /** Carried over, so a restart keeps the Board's active phase on top. */
   activePhase?: ActivePhase | null;
+  prLookup?: Record<string, number | null>;
 }): ForemanState {
   return {
     version: 1,
@@ -431,6 +437,7 @@ export function initialState(o: {
     pauseReason: o.pauseReason ?? null,
     doctor: o.doctor ?? null,
     activePhase: o.activePhase ?? null,
+    prLookup: o.prLookup ?? {},
     exitedAt: null,
     lastTickAt: null,
     nextTickAt: null,

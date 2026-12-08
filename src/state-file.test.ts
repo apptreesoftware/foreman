@@ -165,6 +165,22 @@ describe("state file", () => {
     );
     expect(readState(dir)?.activePhase).toEqual(activePhase);
   });
+  it("a state file written before prLookup parses with it empty; initialState carries one", () => {
+    const dir = mkdtempSync(join(tmpdir(), "tt-state-"));
+    const { prLookup: _absent, ...old } = base();
+    writeFileSync(statePath(dir), JSON.stringify(old));
+    expect(readState(dir)?.prLookup).toEqual({});
+    const prLookup = { "2": 44, "8": null };
+    const st = initialState({
+      pid: 1,
+      host: "h",
+      configPath: "/c",
+      dryRun: false,
+      startedAt: "2026-09-03T12:00:00.000Z",
+      prLookup,
+    });
+    expect(st.prLookup).toEqual(prLookup);
+  });
   it("StateStore.patch merges and persists", () => {
     const dir = mkdtempSync(join(tmpdir(), "tt-state-"));
     const store = new StateStore(dir, base());

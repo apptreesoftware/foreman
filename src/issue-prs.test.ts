@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { pr, snapshot } from "../test/helpers.ts";
-import { issuePrs } from "./issue-prs.ts";
-import type { MergeRecord } from "./sessions.ts";
+import { issue, pr, snapshot } from "../test/helpers.ts";
+import { issuePrs, prLookupWanted, resolveLookup } from "./issue-prs.ts";
+import type { MergeRecord, SessionLogEntry } from "./sessions.ts";
+import { BoardSchema } from "./state-file.ts";
 
 const merge = (issue: number, n: number): MergeRecord => ({
   issue,
@@ -43,5 +44,65 @@ describe("issuePrs", () => {
   });
   it("takes the newest merge when an issue was merged twice", () => {
     expect(issuePrs(snapshot(), [merge(7, 30), merge(7, 35), merge(7, 31)], {})["7"]?.pr).toBe(35);
+  });
+});
+
+const session = (n: number) => ({ issue: n }) as SessionLogEntry;
+
+describe("prLookupWanted", () => {
+  it("asks only about shown closed issues with no known PR", () => {
+    const board = BoardSchema.parse({
+      at: "2026-12-01T00:00:00Z",
+      waiting: [],
+      pipeline: [],
+      explain: [],
+      prs: [],
+      phases: [
+        {
+          epic: 9,
+          phase: 1,
+          title: "P",
+          tasksDone: 1,
+          tasksTotal: 2,
+          spendUsd: 0,
+          sessions: 0,
+          medianMergeMinutes: null,
+          mergedTasks: 0,
+          tasks: [
+            { issue: 2, title: "a", status: null, closed: true, model: null },
+            { issue: 1, title: "b", status: "Ready", closed: false, model: null },
+          ],
+        },
+      ],
+      groups: [
+        {
+          key: "epic:9",
+          kind: "epic",
+          epic: 9,
+          phase: 1,
+          title: "P",
+          state: "building",
+          paused: false,
+          doneTasks: [2, 3, 4],
+        },
+      ],
+      issuePrs: { "3": { pr: 30, draft: false, open: false } },
+    });
+    const s = snapshot({ issues: [issue({ number: 1 })] });
+    expect(prLookupWanted(board, s, [session(1), session(5), session(5)], { "4": null })).toEqual([
+      2, 5,
+    ]);
+  });
+});
+
+describe("resolveLookup", () => {
+  it("maps by Closes, then by branch, newest first, null otherwise", () => {
+    const merged = [
+      { number: 40, body: "Closes #2", headRefName: "feat/2-a" },
+      { number: 44, body: "Fixes #2", headRefName: "feat/2-b" },
+      { number: 41, body: "", headRefName: "feat/5-x" },
+      { number: 42, body: "Closes #77", headRefName: "feat/77-z" },
+    ];
+    expect(resolveLookup([2, 5, 8], merged)).toEqual({ "2": 44, "5": 41, "8": null });
   });
 });
