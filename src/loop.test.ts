@@ -897,6 +897,79 @@ describe("execute", () => {
     expect(calls).toContain("removeLabels issue 200 needs-owner");
     expect(calls).toContain("setStatus PVTI_200 In Progress");
   });
+  const planWithPrerequisites = JSON.stringify({
+    epic: 200,
+    tasks: [{ title: "t1", body: "b1\n\nParent epic: #200", labels: ["phase:2", "size:S"] }],
+    prerequisites: [
+      { title: "Credentials file", body: "Put it in the clone.", check: "test -s a.yaml" },
+      { title: "Limited-rights test user", body: "Ask the administrators." },
+    ],
+  });
+  const epic200 = () =>
+    issue({
+      number: 200,
+      labels: ["epic", "phase:2", "plan-approved"],
+      body: "## Spec\ndocs/superpowers/specs/2026-09-03-phase-02-x-design.md",
+    });
+  const planCtx = (gh: GitHubApi, file: string) =>
+    ctx({
+      gh,
+      planFiles: async () => ["docs/superpowers/plans/2026-09-10-phase-02-plan.issues.json"],
+      readPlanFile: async (p) => (p.endsWith("plan.issues.json") ? file : null),
+    });
+
+  it("apply_plan files each prerequisite as a needs-owner issue at Backlog", async () => {
+    const { gh, calls } = fakeGh([epic200()]);
+    const created: Array<{ title: string; body: string; labels: string[] }> = [];
+    let next = 900;
+    gh.createIssue = async (input) => {
+      created.push(input);
+      return next++;
+    };
+    gh.addToProject = async (n) => `PVTI_${n}`;
+    // The fake records createLabel's argument as "[object Object]"; record the name instead.
+    gh.createLabel = async (l) => {
+      calls.push(`createLabel ${l.name}`);
+    };
+    await execute({ type: "apply_plan", epic: 200 }, planCtx(gh, planWithPrerequisites));
+    expect(created.slice(1)).toEqual([
+      {
+        title: "Credentials file",
+        body: "Put it in the clone.\n\nPrerequisite for: #200",
+        labels: ["needs-owner", "prerequisite"],
+      },
+      {
+        title: "Limited-rights test user",
+        body: "Ask the administrators.\n\nPrerequisite for: #200",
+        labels: ["needs-owner", "prerequisite"],
+      },
+    ]);
+    expect(calls).toContain("setStatus PVTI_901 Backlog");
+    expect(calls).toContain("setStatus PVTI_902 Backlog");
+    // A prerequisite is not a task of the phase: the phase must be able to close without it
+    // being walked as one.
+    expect(calls).not.toContain("addSubIssue 200 901");
+    expect(calls.some((c) => c.startsWith("createLabel") && c.includes("prerequisite"))).toBe(true);
+  });
+
+  it("apply_plan does not file a prerequisite a retry already filed, open or closed", async () => {
+    const already = issue({
+      number: 850,
+      title: "Credentials file",
+      body: "Put it in the clone.\n\nPrerequisite for: #200",
+      labels: ["needs-owner", "prerequisite"],
+      state: "CLOSED",
+      status: "Done",
+    });
+    const { gh } = fakeGh([epic200(), already]);
+    const created: string[] = [];
+    gh.createIssue = async (input) => {
+      created.push(input.title);
+      return 999;
+    };
+    await execute({ type: "apply_plan", epic: 200 }, planCtx(gh, planWithPrerequisites));
+    expect(created).toEqual(["t1", "Limited-rights test user"]);
+  });
   it("apply_plan fills each task's placeholders with the numbers its issues got", async () => {
     // Two PRs opened between the draft and the apply: the tasks land on #282 and #283, not on
     // whatever the planner would have predicted.
