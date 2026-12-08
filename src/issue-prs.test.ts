@@ -42,6 +42,19 @@ describe("issuePrs", () => {
       open: true,
     });
   });
+  it("keeps the worked PR over a draft or off-target one, and the newest of several", () => {
+    const s = snapshot({
+      prs: [pr({ number: 14, issue: 4 }), pr({ number: 12, issue: 4 })],
+      offTargetPRs: [pr({ number: 16, issue: 4 })],
+      draftPRs: [
+        pr({ number: 15, issue: 4, isDraft: true }),
+        pr({ number: 17, issue: 6, isDraft: true }),
+      ],
+    });
+    const out = issuePrs(s, [], {});
+    expect(out["4"]).toEqual({ pr: 14, draft: false, open: true });
+    expect(out["6"]).toEqual({ pr: 17, draft: true, open: true });
+  });
   it("takes the newest merge when an issue was merged twice", () => {
     expect(issuePrs(snapshot(), [merge(7, 30), merge(7, 35), merge(7, 31)], {})["7"]?.pr).toBe(35);
   });

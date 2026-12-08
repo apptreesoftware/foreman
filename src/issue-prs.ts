@@ -19,8 +19,14 @@ export function issuePrs(
   const newest = new Map<number, number>();
   for (const m of merges) newest.set(m.issue, Math.max(m.pr, newest.get(m.issue) ?? 0));
   for (const [n, pr] of newest) out[String(n)] = merged(pr);
-  for (const p of [...s.prs, ...(s.offTargetPRs ?? []), ...(s.draftPRs ?? [])])
-    if (p.issue !== null) out[String(p.issue)] = { pr: p.number, draft: p.isDraft, open: true };
+  // The PR the foreman works on comes first, then off-target, then drafts; `gh` lists newest
+  // first, so the first match is also the newest of several.
+  const seen = new Set<number>();
+  for (const p of [...s.prs, ...(s.offTargetPRs ?? []), ...(s.draftPRs ?? [])]) {
+    if (p.issue === null || seen.has(p.issue)) continue;
+    seen.add(p.issue);
+    out[String(p.issue)] = { pr: p.number, draft: p.isDraft, open: true };
+  }
   return out;
 }
 

@@ -299,27 +299,30 @@ export async function buildSnapshot(ctx: Ctx): Promise<Snapshot> {
  * Places the merged PR of each shown done task the board could not: one `gh pr list --state
  * merged` read, only when such a task exists. Found PRs go straight onto `board.issuePrs`; every
  * looked-up issue is remembered, a miss as null, so no issue is asked about twice. A failed read
- * remembers nothing, and the next tick tries again.
+ * remembers nothing, and the next try waits an hour.
  */
 async function lookUpMergedPRs(
   ctx: Ctx,
   board: Board,
   s: Snapshot,
   sessions: SessionLogEntry[],
-  prLookup: Record<string, number | null>,
-): Promise<Record<string, number | null>> {
+  prev: { prLookup: Record<string, number | null>; prLookupFailedAt: string | null },
+): Promise<{ prLookup: Record<string, number | null>; prLookupFailedAt: string | null }> {
+  const { prLookup, prLookupFailedAt } = prev;
   const wanted = prLookupWanted(board, s, sessions, prLookup);
-  if (!wanted.length) return prLookup;
+  if (!wanted.length) return prev;
+  const now = ctx.now();
+  if (prLookupFailedAt && Date.parse(now) - Date.parse(prLookupFailedAt) < 60 * 60_000) return prev;
   try {
     const found = resolveLookup(wanted, await ctx.gh.listMergedPRs());
     for (const [n, pr] of Object.entries(found))
       if (pr !== null) board.issuePrs[n] = { pr, draft: false, open: false };
-    return { ...prLookup, ...found };
+    return { prLookup: { ...prLookup, ...found }, prLookupFailedAt: null };
   } catch (err) {
     log("warn", "merged PR lookup failed", {
       error: err instanceof Error ? err.message : String(err),
     });
-    return prLookup;
+    return { prLookup, prLookupFailedAt: now };
   }
 }
 
@@ -1397,12 +1400,15 @@ export async function runOnce(ctx: Ctx): Promise<TickOutcome> {
   );
   if (ctx.state) {
     const st = ctx.state.get();
-    const prLookup = await lookUpMergedPRs(ctx, board, snapshot, sessions, st.prLookup ?? {});
+    const lookup = await lookUpMergedPRs(ctx, board, snapshot, sessions, {
+      prLookup: st.prLookup ?? {},
+      prLookupFailedAt: st.prLookupFailedAt ?? null,
+    });
     ctx.state.patch({
       lastPlan: names,
       board,
       activePhase: nextActivePhase(st.activePhase, board, st.current),
-      prLookup,
+      ...lookup,
     });
   }
   const afterReads = await graphqlBudget(ctx.exec);

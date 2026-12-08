@@ -770,11 +770,13 @@ describe("web.html", () => {
     const { branchLink } = pageHelpers();
     expect(branchLink("feat/1-x")).toContain('href="https://github.com/o/r/tree/feat/1-x"');
   });
-  it("prFor prefers issuePrs, falls back to the row's pr, and tags drafts", () => {
+  it("prFor prefers the row's own PR, then issuePrs, and tags drafts", () => {
     const { prFor } = pageHelpers();
     const board = { issuePrs: { "1": { pr: 9, draft: true, open: true } } };
     expect(prFor(board, 1)).toContain("PR #9");
     expect(prFor(board, 1)).toContain("draft");
+    expect(prFor(board, 1, 14)).toContain("PR #14");
+    expect(prFor(board, 1, 14)).not.toContain("draft");
     expect(prFor(board, 2, 7)).toContain("PR #7");
     expect(prFor(board, 3)).toBe("");
     expect(prFor(undefined, 4, 8)).toContain("PR #8");

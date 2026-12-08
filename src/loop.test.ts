@@ -1869,6 +1869,26 @@ describe("live activity", () => {
     expect((m.get().board as Board).issuePrs["2"]?.pr).toBe(44);
   });
 
+  it("runOnce waits an hour before retrying a failed merged-PR read", async () => {
+    const { gh, calls } = fakeGh([issue({ number: 1, status: "Ready" })]);
+    gh.listMergedPRs = async () => {
+      calls.push("listMergedPRs");
+      throw new Error("rate limited");
+    };
+    const m = memState();
+    const dir = mkdtempSync(join(tmpdir(), "tt-loop-"));
+    logSession(dir, 2);
+    let clock = Date.parse("2026-09-03T12:00:00Z");
+    const now = () => new Date(clock).toISOString();
+    await runOnce(ctx({ gh, exec: ghAuthOk, state: m.store, stateDir: dir, now }));
+    clock += 30 * 60_000;
+    await runOnce(ctx({ gh, exec: ghAuthOk, state: m.store, stateDir: dir, now }));
+    expect(calls.filter((c) => c === "listMergedPRs")).toHaveLength(1);
+    clock += 31 * 60_000;
+    await runOnce(ctx({ gh, exec: ghAuthOk, state: m.store, stateDir: dir, now }));
+    expect(calls.filter((c) => c === "listMergedPRs")).toHaveLength(2);
+  });
+
   it("runOnce makes no merged-PR read when every shown issue's PR is known", async () => {
     const { gh, calls } = fakeGh([issue({ number: 1, status: "Ready" })]);
     const m = memState();

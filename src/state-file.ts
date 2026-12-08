@@ -398,6 +398,8 @@ export const ForemanStateSchema = z.object({
    * issue number → PR, or null for "looked up, none". Each issue is looked up once.
    */
   prLookup: z.record(z.string(), z.number().int().nullable()).default({}),
+  /** When the last merged-PR lookup failed; the next try waits an hour, not one tick. */
+  prLookupFailedAt: z.string().nullable().default(null),
 });
 export type ForemanState = z.infer<typeof ForemanStateSchema>;
 
@@ -438,6 +440,7 @@ export function initialState(o: {
     doctor: o.doctor ?? null,
     activePhase: o.activePhase ?? null,
     prLookup: o.prLookup ?? {},
+    prLookupFailedAt: null,
     exitedAt: null,
     lastTickAt: null,
     nextTickAt: null,

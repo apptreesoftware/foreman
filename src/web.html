@@ -426,10 +426,11 @@
   // to the PR when N is one. Only at a word start, so `&#39;` and the like are left alone.
   const linkRefs = (html) => String(html).replace(/(^|[\s(,[])(PR )?#(\d+)\b/g, (_, pre, pr, n) => `${pre}${pr ? link("pull", n, `PR #${n}`) : link("issues", n)}`);
   const branchLink = (b) => (repo && b ? `<a href="https://github.com/${repo}/tree/${String(b).split("/").map(encodeURIComponent).join("/")}" target="_blank" rel="noopener">${esc(b)}</a>` : esc(b));
-  // An issue's PR: from the tick's issuePrs (open, draft or merged), else the row's own; "" if none.
+  // An issue's PR: the row's own (the PR the foreman works on), else the tick's issuePrs (open,
+  // draft or merged); "" if none.
   // `short` drops the "PR " where a column heading already says it.
   const prFor = (board, issue, fallback = null, short = false) => {
-    const p = board?.issuePrs?.[issue] ?? (fallback ? { pr: fallback, draft: false } : null);
+    const p = fallback ? { pr: fallback, draft: false } : board?.issuePrs?.[issue] ?? null;
     return p ? `${link("pull", p.pr, `${short ? "" : "PR "}#${p.pr}`)}${p.draft ? ' <span class="tag">draft</span>' : ""}` : "";
   };
 
