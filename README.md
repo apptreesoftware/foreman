@@ -321,6 +321,22 @@ Applying a plan is idempotent: a task without a `number` is created only if no o
 carries its title and a `Parent epic: #<epic>` line, so a tick that failed halfway finishes the
 plan on retry instead of duplicating it.
 
+### Owner prerequisites
+
+A plan's `.issues.json` may carry a `prerequisites` array beside `tasks`:
+
+```json
+"prerequisites": [
+  { "title": "Test-user credentials file in the clone",
+    "body": "agent-tests/credentials.yaml with the four test logins.",
+    "check": "test -s agent-tests/credentials.yaml" }
+]
+```
+
+When the plan is applied, each entry becomes an issue labelled `needs-owner` and `prerequisite`, at Backlog, whose body ends `Prerequisite for: #<epic>`. While any of them is open, no task of that epic is built; the status page lists each under Waiting. Close the issue when the thing is in place. An entry with a `check` closes itself: every tick the foreman runs the command in the clone (30 seconds at most) and closes the issue on exit 0, with a comment naming the command. A failing check leaves the issue open and comments once per distinct failure.
+
+The command always comes from the plan file on the target branch, which you approved with the plan PR. Nothing typed into an issue is ever run.
+
 ### Outcome → labels / status
 
 | Role outcome | Labels / Status set by the foreman |
