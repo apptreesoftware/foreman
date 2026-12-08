@@ -101,10 +101,18 @@ another instance already holds.
    options to exactly **Backlog, Ready, In Progress, In Review, Done**, and writes the project
    number back into `foreman.json`. If `project` is already set it verifies the field and reports
    drift instead of editing.
-4. Scaffolds `.foreman/` in the clone if it is absent: `config.json` with the defaults,
-   an empty `rules.md`, `settings.json` with empty `allow`/`deny`, and an empty `hooks/`. It also
-   adds `.worktrees/` to the repository's `.gitignore`, because worktrees live inside the clone by
-   default and a role session's own `git add -A` would otherwise stage them.
+4. Scaffolds `.foreman/` in the clone, writing each file only if it is absent:
+   - `config.json` with the defaults, and `settings.json` with empty `allow`/`deny`.
+   - `rules.md` with four default house rules: background processes and flaky checks, and two
+     to fill in (test accounts, credentials).
+   - `hooks/after-session`, which stops every process whose working directory is inside the
+     session's worktree (servers, test clients, browsers) once the session ends. Sessions may not
+     kill processes themselves.
+
+   It also adds `.worktrees/` to the repository's `.gitignore`, because worktrees live inside the
+   clone by default and a role session's own `git add -A` would otherwise stage them. Each default
+   came out of a blocked session on a served repository (the MC v2 blocker audit, 2026-12-07);
+   edit or delete any of them.
 
 **The repository needs CI.** The merge sweep merges only on `checks success`, so a repository with
 no workflow at all never merges anything: its PRs sit approved and validated for ever, and the log

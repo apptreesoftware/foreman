@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -154,20 +154,41 @@ describe("board", () => {
 });
 
 describe("scaffold", () => {
-  it("writes config.json, rules.md, settings.json and an empty hooks dir once", () => {
+  it("writes config, rules, settings and after-session once", () => {
     const dir = mkdtempSync(join(tmpdir(), "repo-"));
     const first = scaffoldRepoDir(dir);
     expect(first.written.sort()).toEqual([
       ".foreman/config.json",
-      ".foreman/hooks/",
+      ".foreman/hooks/after-session",
       ".foreman/rules.md",
       ".foreman/settings.json",
     ]);
     expect(JSON.parse(readFileSync(join(dir, ".foreman", "config.json"), "utf8")).setup).toBe(
       "pnpm install",
     );
-    expect(existsSync(join(dir, ".foreman", "hooks"))).toBe(true);
+    expect(statSync(join(dir, ".foreman", "hooks", "after-session")).mode & 0o111).not.toBe(0);
     expect(scaffoldRepoDir(dir).written).toEqual([]);
+  });
+  it("writes the default house rules", () => {
+    const dir = mkdtempSync(join(tmpdir(), "repo-"));
+    scaffoldRepoDir(dir);
+    const rules = readFileSync(join(dir, ".foreman", "rules.md"), "utf8");
+    for (const heading of [
+      "**Background processes.**",
+      "**Flaky checks.**",
+      "**Test accounts.**",
+      "**Credentials.**",
+    ])
+      expect(rules).toContain(heading);
+  });
+  it("leaves a hook the repository already has", () => {
+    const dir = mkdtempSync(join(tmpdir(), "repo-"));
+    mkdirSync(join(dir, ".foreman", "hooks"), { recursive: true });
+    writeFileSync(join(dir, ".foreman", "hooks", "after-session"), "#!/bin/sh\nmine\n");
+    expect(scaffoldRepoDir(dir).written).not.toContain(".foreman/hooks/after-session");
+    expect(readFileSync(join(dir, ".foreman", "hooks", "after-session"), "utf8")).toBe(
+      "#!/bin/sh\nmine\n",
+    );
   });
   it("the scaffolded config.json carries an empty doctor block", () => {
     const dir = mkdtempSync(join(tmpdir(), "repo-"));
