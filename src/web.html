@@ -143,6 +143,7 @@
   .ph-row.cur { background: var(--accent-soft); margin: 0 -10px; padding: 6px 10px; border-radius: 8px; border-top-color: transparent; }
   .ph-row.cur + .ph-row { border-top-color: transparent; }
   .ph-row.cur .x { font-weight: 600; }
+  .ph-tags { display: inline-flex; align-items: center; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
   .ph-ck { width: 16px; height: 16px; border-radius: 50%; display: grid; place-items: center; font-size: 10px; font-weight: 700; border: 2px solid var(--line); }
   .ph-ck.ok { background: var(--ok); border-color: var(--ok); color: #fff; }
   .ph-ck.cur { border-color: var(--act, var(--accent)); background: var(--surface); box-shadow: 0 0 0 3px var(--accent-soft); animation: pulse 1.6s ease-in-out infinite; }
@@ -551,10 +552,9 @@
     const doneRow = (t) => `<div class="ph-row done"><span class="ph-ck ok">✓</span><span class="n">${link("issues", t.issue)}</span><span class="x">${esc(t.title)}</span><span></span></div>`;
     const openRow = (t) => {
       const i = byIssue.get(t.issue);
-      const right = isCur(t) ? '<span class="tag acc">running now</span>'
-        : i?.openDependsOn?.length ? `<span class="lbl-chip bad">waits on #${i.openDependsOn.map(esc).join(", #")}</span>`
-        : t.status ? `<span class="st ${STATUS_CLASS[t.status] ?? ""}">${esc(t.status)}${i?.pr ? ` · ${link("pull", i.pr, `PR #${i.pr}`)}` : ""}</span>`
-        : '<span class="st off">Off board</span>';
+      const status = t.status ? `<span class="st ${STATUS_CLASS[t.status] ?? ""}">${esc(t.status)}${i?.pr ? ` · ${link("pull", i.pr, `PR #${i.pr}`)}` : ""}</span>` : '<span class="st off">Off board</span>';
+      const waits = i?.openDependsOn?.length ? `<span class="lbl-chip bad">waits on #${i.openDependsOn.map(esc).join(", #")}</span>` : "";
+      const right = isCur(t) ? '<span class="tag acc">running now</span>' : `<span class="ph-tags">${status}${waits}</span>`;
       return `<div class="ph-row${isCur(t) ? " cur" : ""}"><span class="ph-ck${isCur(t) ? " cur" : ""}"></span><span class="n">${link("issues", t.issue)}</span><span class="x">${esc(t.title)}</span>${right}</div>`;
     };
     const drawer = isOpen

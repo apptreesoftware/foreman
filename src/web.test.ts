@@ -692,6 +692,43 @@ describe("web.html", () => {
     expect(html).toContain(">Remaining<");
     expect(html).toContain(">Done<");
   });
+  it("keeps a waiting task's status and PR beside its waits-on chip in the phase drawer", () => {
+    // Run the page's own phaseStrip with the helpers it closes over.
+    const from = html.indexOf("  const DRAWER_KEY");
+    const to = html.indexOf("\n  const STAGES", from);
+    const helpers = [
+      "const esc = (v) => String(v ?? '').replace(/[&<>]/g, '');",
+      "const link = (kind, n, label) => `<a>${label ?? `#${n}`}</a>`;",
+      html.slice(
+        html.indexOf("  const STATUS_CLASS ="),
+        html.indexOf("\n", html.indexOf("  const STATUS_CLASS =")),
+      ),
+      "const localStorage = { getItem: () => '1', setItem: () => {} };",
+    ].join("\n");
+    const phaseStrip = new Function(`${helpers}\n${html.slice(from, to)}\nreturn phaseStrip;`)();
+    const r = {
+      board: {
+        phases: [
+          {
+            epic: 9,
+            phase: 2,
+            title: "Epic",
+            tasksDone: 0,
+            tasksTotal: 2,
+            tasks: [
+              { issue: 1, title: "run", status: "In Progress", closed: false },
+              { issue: 5, title: "dep", status: "Ready", closed: false },
+            ],
+          },
+        ],
+        issues: [{ issue: 5, openDependsOn: [1], pr: 77 }],
+      },
+    };
+    const row = phaseStrip(r, { issue: 1 }).split('class="ph-row')[2] as string;
+    expect(row).toContain("Ready");
+    expect(row).toContain("PR #77");
+    expect(row).toContain("waits on #1");
+  });
   it("lists the remembered active phase first on the Board, tagged Active", () => {
     expect(html).toContain("r.activePhase");
     expect(html).toContain('<span class="tag acc">Active</span>');

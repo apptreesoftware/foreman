@@ -1738,6 +1738,27 @@ describe("live activity", () => {
     return { code: 0, stdout: result, stderr: "", timedOut: false, interrupted: false };
   };
 
+  it("runRole makes the running task's epic the active phase when the session starts", async () => {
+    const stateDir = mkdtempSync(join(tmpdir(), "tt-loop-"));
+    const { gh } = fakeGh([issue({ number: 1, status: "Ready" })]);
+    const m = memState();
+    m.store.patch({
+      activePhase: { epic: 20, issue: 21, at: "2026-09-03T10:00:00Z" },
+      board: {
+        issues: [{ issue: 1, group: "epic:10" }],
+        groups: [
+          { key: "epic:10", kind: "epic", epic: 10 },
+          { key: "epic:20", kind: "epic", epic: 20 },
+        ],
+      },
+    });
+    await execute(
+      { type: "claim", issue: 1, role: "builder", pr: null, round: 1 },
+      ctx({ gh, spawn: streamingSpawn, stateDir, state: m.store }),
+    );
+    expect(m.get().activePhase).toMatchObject({ epic: 10, issue: 1 });
+  });
+
   it("runRole writes activity into current (throttled) and appends the feed", async () => {
     const stateDir = mkdtempSync(join(tmpdir(), "tt-loop-"));
     const issues = [issue({ number: 1, status: "Ready" })];
@@ -1787,6 +1808,22 @@ describe("live activity", () => {
     const board = m.get().board as { waiting: Array<{ kind: string }>; pipeline: unknown[] };
     expect(board.waiting.map((w) => w.kind)).toEqual(["ci"]);
     expect(board.pipeline).toHaveLength(1);
+  });
+
+  it("runOnce clears a remembered active phase whose epic is no longer open", async () => {
+    const { gh } = fakeGh([issue({ number: 1, status: "In Review" })]);
+    gh.listOpenPRs = async () => [pr({ number: 11, issue: 1, checks: "pending" })];
+    const m = memState();
+    m.store.patch({ activePhase: { epic: 99, issue: 98, at: "2026-09-03T10:00:00Z" } });
+    const exec: Exec = async () => ({
+      code: 0,
+      stderr: "",
+      stdout: '{"loggedIn":true,"authMethod":"claude.ai"}\nToken scopes: \'project\', \'repo\'\n',
+    });
+    await runOnce(
+      ctx({ gh, exec, state: m.store, stateDir: mkdtempSync(join(tmpdir(), "tt-loop-")) }),
+    );
+    expect(m.get().activePhase).toBeNull();
   });
 
   it("runOnce stores phase progress computed from the snapshot and the local logs", async () => {
