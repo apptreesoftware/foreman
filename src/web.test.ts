@@ -688,7 +688,7 @@ describe("web.html", () => {
     expect(html).toContain("Show tasks ▾");
     expect(html).toContain("Hide tasks ▴");
     expect(html).toContain("running now");
-    expect(html).toContain("waits on #");
+    expect(html).toContain("waits on ${");
     expect(html).toContain(">Remaining<");
     expect(html).toContain(">Done<");
   });
@@ -704,6 +704,10 @@ describe("web.html", () => {
         html.indexOf("\n", html.indexOf("  const STATUS_CLASS =")),
       ),
       "const localStorage = { getItem: () => '1', setItem: () => {} };",
+      html.slice(
+        html.indexOf("  const prFor ="),
+        html.indexOf("\n  };", html.indexOf("  const prFor =")) + 5,
+      ),
     ].join("\n");
     const phaseStrip = new Function(`${helpers}\n${html.slice(from, to)}\nreturn phaseStrip;`)();
     const r = {
@@ -727,7 +731,79 @@ describe("web.html", () => {
     const row = phaseStrip(r, { issue: 1 }).split('class="ph-row')[2] as string;
     expect(row).toContain("Ready");
     expect(row).toContain("PR #77");
-    expect(row).toContain("waits on #1");
+    expect(row).toContain("waits on <a>#1</a>");
+  });
+  // The page's own helpers, run outside a browser with `link` stubbed to show its kind.
+  const pageHelpers = () => {
+    const line = (start: string) =>
+      html.slice(html.indexOf(start), html.indexOf("\n", html.indexOf(start)));
+    const src = [
+      "const esc = (v) => String(v ?? '').replace(/[&<>]/g, '');",
+      "const link = (kind, n, label) => `<a ${kind}>${label ?? `#${n}`}</a>`;",
+      "let repo = 'o/r';",
+      line("  const linkRefs ="),
+      line("  const branchLink ="),
+      html.slice(
+        html.indexOf("  const prFor ="),
+        html.indexOf("\n  };", html.indexOf("  const prFor =")) + 5,
+      ),
+      "return { linkRefs, branchLink, prFor };",
+    ].join("\n");
+    return new Function(src)() as {
+      linkRefs: (s: string) => string;
+      branchLink: (b: string) => string;
+      prFor: (board: unknown, issue: number, fallback?: number | null) => string;
+    };
+  };
+  const fnBody = (name: string) => {
+    const from = html.indexOf(`function ${name}(`);
+    return html.slice(from, html.indexOf("\n  function ", from + 1));
+  };
+  it("linkRefs links #N and PR #N at a word start and leaves entities alone", () => {
+    const { linkRefs } = pageHelpers();
+    const out = linkRefs("waits on #665, #666 (#7) &#39;x&#39; PR #12 → #3");
+    expect(out.match(/<a issues>/g)).toHaveLength(4);
+    expect(out).toContain("<a pull>PR #12</a>");
+    expect(out).toContain("&#39;x&#39;");
+  });
+  it("branchLink points at the branch's tree on GitHub", () => {
+    const { branchLink } = pageHelpers();
+    expect(branchLink("feat/1-x")).toContain('href="https://github.com/o/r/tree/feat/1-x"');
+  });
+  it("prFor prefers issuePrs, falls back to the row's pr, and tags drafts", () => {
+    const { prFor } = pageHelpers();
+    const board = { issuePrs: { "1": { pr: 9, draft: true, open: true } } };
+    expect(prFor(board, 1)).toContain("PR #9");
+    expect(prFor(board, 1)).toContain("draft");
+    expect(prFor(board, 2, 7)).toContain("PR #7");
+    expect(prFor(board, 3)).toBe("");
+    expect(prFor(undefined, 4, 8)).toContain("PR #8");
+  });
+  it("links every composed reference", () => {
+    expect(html).not.toContain("still running for #${");
+    expect(html).not.toContain("unfinished for ${esc(r.unfinished.role)} #${");
+    expect(html).not.toContain("waits on #${i.openDependsOn");
+    expect(html).not.toContain('$("nextText").textContent = [');
+    expect(html).not.toContain('$("feedMeta").textContent');
+    expect(html).toContain("linkRefs(esc(w.detail))");
+    expect(html).toContain("branchLink(c.branch)");
+    expect(fnBody("hintsFor")).toContain("linkRefs(esc(h))");
+    expect(fnBody("renderWaiting")).toContain("linkRefs(");
+    expect(fnBody("renderWaiting")).toContain('link("issues", d)');
+    expect(fnBody("renderNeedsYou")).toContain("linkRefs(esc(why))");
+  });
+  it("shows each issue's PR on every surface", () => {
+    for (const fn of [
+      "renderNeedsYou",
+      "renderWaiting",
+      "renderSessions",
+      "renderBoard",
+      "phaseStrip",
+      "renderPipeline",
+      "renderNow",
+    ])
+      expect(fnBody(fn), fn).toContain("prFor(");
+    expect(fnBody("phaseStrip").match(/prFor\(/g)?.length).toBeGreaterThanOrEqual(2);
   });
   it("lists the remembered active phase first on the Board, tagged Active", () => {
     expect(html).toContain("r.activePhase");
