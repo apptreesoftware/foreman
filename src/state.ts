@@ -14,14 +14,17 @@ export function roleFor(kind: Kind): Role {
  * Order matters: the loop executes in order and stops after the first action that starts a
  * session. `waiting` names roles that cannot start a session this tick (their endpoint is not
  * reachable): nothing is claimed or resumed for them, and everything else is planned as usual.
+ * `held` names issues that must not start a session this tick (a session process for the issue
+ * is still alive, issue #22): they are neither resumed nor claimed, and the rest is planned.
  */
 export function plan(
   s: Snapshot,
   repo: RepoConfig = defaultRepoConfig(),
   waiting: ReadonlySet<Role> = new Set(),
+  held: ReadonlySet<number> = new Set(),
 ): Action[] {
   const resume = resumeAction(s);
-  if (resume && !waiting.has(resume.role)) return [resume];
+  if (resume && !waiting.has(resume.role) && !held.has(resume.issue)) return [resume];
   const out: Action[] = [
     ...mergeActions(s),
     // Before the pick: a rerun that turns the checks green makes the next tick's merge possible
@@ -34,7 +37,7 @@ export function plan(
     // after it would otherwise end the tick for the length of a review or a build.
     ...applyPlanActions(s),
   ];
-  const c = pick(s, repo, (x) => waiting.has(roleFor(x.kind)));
+  const c = pick(s, repo, (x) => waiting.has(roleFor(x.kind)) || held.has(x.issue));
   if (c)
     out.push({
       type: "claim",

@@ -28,6 +28,30 @@ describe("plan", () => {
       { type: "claim", issue: 13, role: "reviewer", pr: expect.any(Number), round: 1 },
     ]);
   });
+  it("does not resume a held issue, and plans the rest of the tick (issue #22)", () => {
+    const claimed = issue({
+      number: 11,
+      status: "In Progress",
+      comments: [comment(fmt.claimed("mac-a", hoursAgo(1), "builder", 1))],
+    });
+    const s = snapshot({ issues: [claimed, issue({ number: 12 })] });
+    expect(plan(s).map((a) => a.type)).toEqual(["resume"]);
+    expect(plan(s, defaultRepoConfig(), new Set())).toEqual(plan(s));
+    expect(plan(s, defaultRepoConfig(), new Set(), new Set())).toEqual(plan(s));
+    const held = plan(s, defaultRepoConfig(), new Set(), new Set([11]));
+    expect(held.some((a) => a.type === "resume")).toBe(false);
+    expect(held.filter((a) => a.type === "claim")).toEqual([
+      { type: "claim", issue: 12, role: "builder", pr: null, round: 1 },
+    ]);
+  });
+  it("does not claim a held issue, and claims the next candidate instead", () => {
+    const s = snapshot({ issues: [issue({ number: 10 }), issue({ number: 12 })] });
+    const first = plan(s).find((a) => a.type === "claim");
+    expect(first).toMatchObject({ type: "claim", issue: 10 });
+    expect(
+      plan(s, defaultRepoConfig(), new Set(), new Set([10])).filter((a) => a.type === "claim"),
+    ).toEqual([{ type: "claim", issue: 12, role: "builder", pr: null, round: 1 }]);
+  });
   it("resume wins over everything", () => {
     const busy = issue({
       number: 1,
