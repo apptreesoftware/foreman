@@ -69,23 +69,26 @@ Roles start and stop the application themselves inside a session, so the port is
 **Config.** `.foreman/config.json` gains an optional block:
 
 ```json
-"endpoint": { "url": "https://app.example.dev", "port": 3101, "roles": ["builder", "validator"] }
+"endpoint": { "url": "https://app.example.dev", "port": 3101, "roles": ["builder", "validator"],
+              "offline": { "header": "x-tunnel-error", "value": "OFFLINE" } }
 ```
 
-`url` and `port` are required when the block is present; `roles` defaults to builder and validator. The URL and port are given to the session in one prompt line beside the worktree line.
+`url` and `port` are required when the block is present; `roles` defaults to builder and validator and may also name reviewer (the planner and phase-closer do not start through a claim, so a hold on them could not be honoured). `offline` is how the tunnel provider answers for an address with no tunnel behind it: real responses showed that such an address and an application's own 404 differ only by a provider header, and the source names no product, so the header and value are configured. Without it only a connection that never answers counts as offline. The URL and port are given to the session in one prompt line beside the worktree line.
 
 **Checks before dispatching a role in `endpoint.roles`.**
 1. *Tunnel is up.* One GET to `url`. Any answer from the tunnel, including a bad-gateway answer because nothing listens yet, passes. The provider's endpoint-offline answer, a DNS failure or a timeout fails. How the provider's offline answer differs from a bad-gateway answer is captured from real responses in the plan's first task and kept as a fixture; it is not inferred.
-2. *Port is free or ours.* Nothing listens on `port`, or the listener's working directory is inside this issue's worktree.
+2. *Port is free or ours.* Nothing listens on `port`, or the listener's working directory is inside one of this instance's worktrees (any of them: the check runs before an issue is chosen). A listener owned by another user is not visible without privileges and reads as free.
 
 A failed check is a wait, not a session: Waiting shows `tunnel offline: <url>` or `port <n> held by pid <p> (<cwd>)`. Stopping a leftover listener is the `after-session` hook's job (#28), not foreman's.
 
-**Two instances.** `foreman doctor` and daemon start read the `endpoint` block of every other instance on the machine and report an error when two declare the same `url` or the same `port`; the daemon does not dispatch `endpoint.roles` roles while it stands.
+**Two instances.** At daemon start, foreman reads the `endpoint` block of every other instance on the machine. While two declare the same host or the same port, each keeps running and holds the roles that need the endpoint, with the clash shown under Waiting. It does not exit: that would loop under the service manager, and a clash one repository introduces would stop a healthy neighbour at its next restart. `foreman doctor`'s report is unchanged.
+
+**While roles wait** the daemon keeps polling at its normal interval instead of backing off, so a restored tunnel is noticed at the next tick.
 
 **Acceptance.**
 - Two instances with distinct endpoints run builder sessions at the same time.
 - With the tunnel down a builder task waits and no session starts; it dispatches at the first tick after the tunnel returns.
-- Two instances declaring one port are refused at start with both instance names in the message.
+- Two instances declaring one host or one port each hold the roles that need the endpoint, with both instance names in the Waiting reason.
 - A repository with no `endpoint` block behaves as today.
 
 ## 3. No second session in a live worktree (#22)
