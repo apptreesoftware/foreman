@@ -1331,7 +1331,8 @@ export interface TickOutcome {
   /**
    * What GitHub looked like this tick, for the idle backoff to compare against the last one.
    * Absent when the tick never got as far as a snapshot — a parked daemon keeps polling at
-   * `pollSeconds` so that un-parking it is noticed promptly.
+   * `pollSeconds` so that un-parking it is noticed promptly — and, for the same reason, while
+   * roles wait on the repository's endpoint.
    */
   fingerprint?: string;
 }
@@ -1519,6 +1520,9 @@ export async function runOnce(ctx: Ctx): Promise<TickOutcome> {
       betweenTicks: budget.betweenTicks,
     });
   }
+  // No fingerprint while roles wait on the endpoint: nothing on GitHub changes meanwhile, and an
+  // idle backoff would notice the endpoint's return, and clear the Waiting row, far too late.
+  if (endpointWait) return { didWork, action: worked };
   return { didWork, action: worked, fingerprint: snapshotFingerprint(snapshot) };
 }
 

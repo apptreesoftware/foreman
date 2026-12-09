@@ -2845,6 +2845,29 @@ describe("runOnce and the endpoint", () => {
     expect(calls.some((c) => c.startsWith("comment issue 10 claimed by"))).toBe(true);
   });
 
+  it("gives the idle backoff nothing to compare while roles wait, so the next check comes at the normal interval", async () => {
+    const waiting = await runOnce(
+      ctx({
+        gh: ready().gh,
+        exec: okExec,
+        repo: repoWithEndpoint,
+        checkEndpoint: async () => "tunnel offline: https://app.example.dev (timed out)",
+      }),
+    );
+    expect(waiting.didWork).toBe(false);
+    expect(waiting.fingerprint).toBeUndefined();
+    expect("fingerprint" in waiting).toBe(false);
+    const reachable = await runOnce(
+      ctx({
+        gh: ready().gh,
+        exec: okExec,
+        repo: repoWithEndpoint,
+        checkEndpoint: async () => null,
+      }),
+    );
+    expect(reachable.fingerprint).toEqual(expect.any(String));
+  });
+
   it("does not check on a tick that would start no session needing it, or with no endpoint declared", async () => {
     let checks = 0;
     const check = async () => {
