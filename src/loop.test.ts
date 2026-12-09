@@ -2794,6 +2794,55 @@ describe("runOnce doctor", () => {
   });
 });
 
+describe("runOnce and a live session process (issue #22)", () => {
+  const okExec: Exec = async () => ({
+    code: 0,
+    stdout: '{"loggedIn":true,"authMethod":"claude.ai"}\nToken scopes: \'project\', \'repo\'\n',
+    stderr: "",
+  });
+  const SID = "11111111-1111-4111-8111-111111111111";
+  const claimed = () =>
+    issue({
+      number: 11,
+      status: "In Progress",
+      comments: [
+        comment(fmt.claimed("mac-a", hoursAgo(1), "builder", 1)),
+        comment(fmt.session(SID, "mac-a", "builder", 1)),
+      ],
+    });
+  const run = async (live: number[]) => {
+    const spawned: string[][] = [];
+    const asked: string[][] = [];
+    await runOnce(
+      ctx({
+        gh: fakeGh([claimed()]).gh,
+        exec: okExec,
+        spawn: async (cmd, args, opts) => {
+          spawned.push([cmd, ...args]);
+          return okSpawn({ outcome: "pr_opened", pr: 5, notes: "" })(cmd, args, opts);
+        },
+        liveSessions: async (ids) => {
+          asked.push(ids);
+          return live;
+        },
+      }),
+    );
+    return { spawned, asked };
+  };
+
+  it("starts nothing while a process for a session on the issue is alive", async () => {
+    const { spawned, asked } = await run([4242]);
+    expect(asked).toEqual([[SID]]);
+    expect(spawned).toEqual([]);
+  });
+
+  it("resumes as usual when no such process is alive", async () => {
+    const { spawned, asked } = await run([]);
+    expect(asked).toEqual([[SID]]);
+    expect(spawned.length).toBeGreaterThan(0);
+  });
+});
+
 describe("runOnce and the endpoint", () => {
   const repoWithEndpoint = {
     ...defaultRepoConfig(),

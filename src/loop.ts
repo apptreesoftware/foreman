@@ -38,6 +38,7 @@ import type { HookName, HookResult } from "./hooks.ts";
 import { fileHookLog, parseSessionEnv, runHook } from "./hooks.ts";
 import { prLookupWanted, resolveLookup } from "./issue-prs.ts";
 import { fmt, openClaim, parseClaim, planAppliedAt } from "./ledger.ts";
+import { ledgerSessionIds, liveSessionPids } from "./live-session.ts";
 import { log } from "./log.ts";
 import { createNotifier, type NotifyPort, noopNotify } from "./notify.ts";
 import {
@@ -147,6 +148,11 @@ export interface Ctx {
    * `runOnce` starts it in the background whenever `doctorHash` changes, never gating a claim.
    */
   doctor?: () => Promise<DoctorReport>;
+  /**
+   * Pids of live `claude` processes carrying any of these session ids. Absent means none, which
+   * is every test that does not care; the real context asks `ps`.
+   */
+  liveSessions?: (ids: string[]) => Promise<number[]>;
 }
 
 export function realCtx(
@@ -198,6 +204,10 @@ export function realCtx(
       realEnsureWorktree(c, issue, branch, exec, undefined, repo.setup, ctx.targetBranch),
     removeWorktree: realRemoveWorktree,
     transcriptExists: (w, s) => existsSync(transcriptPath(w, s)),
+    liveSessions: async (ids) => {
+      const ps = await realExec("ps", ["-axo", "pid=,command="]);
+      return ps.code === 0 ? liveSessionPids(ps.stdout, ids) : [];
+    },
     now: () => new Date().toISOString(),
     repo,
     targetBranch,
@@ -535,6 +545,18 @@ async function runRole(ctx: Ctx, r: RunRole): Promise<void> {
       pr: r.pr,
       round: r.round,
       resume: r.resumeSessionId,
+    });
+    return;
+  }
+  // Issue #22: a session process for this issue is still running (a second daemon started it,
+  // or this daemon lost track of it). Starting another would put two sessions in one worktree.
+  // Start nothing and leave the claim open; the next tick looks again. Never kill it.
+  const live = ctx.liveSessions ? await ctx.liveSessions(ledgerSessionIds(r.issue.comments)) : [];
+  if (live.length > 0) {
+    log("warn", "live session for this issue; not starting another", {
+      issue: r.issue.number,
+      role: r.role,
+      pids: live,
     });
     return;
   }

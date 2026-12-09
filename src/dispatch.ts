@@ -399,9 +399,12 @@ export const realSpawn: Spawner = (cmd, args, opts) =>
       resolve(r);
     };
     child.on("close", (code) => done({ code: code ?? 1, stdout, stderr, timedOut, interrupted }));
-    child.on("error", (err) =>
-      done({ code: 1, stdout, stderr: `${stderr}\n${err.message}`, timedOut, interrupted }),
-    );
+    child.on("error", (err) => {
+      // Resolving here must not leave a child running: a caller that sees the result would
+      // start another session beside it (issue #22).
+      kill();
+      done({ code: 1, stdout, stderr: `${stderr}\n${err.message}`, timedOut, interrupted });
+    });
     child.stdin.end(opts.input);
   });
 

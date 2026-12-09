@@ -523,6 +523,16 @@ describe("interrupts", () => {
     });
     expect(r.interrupted).toBe(true);
   });
+  it("realSpawn resolves a failed spawn with the error and no child left", async () => {
+    const r = await realSpawn("/nonexistent/foreman-test-binary", [], {
+      cwd: process.cwd(),
+      env: process.env,
+      input: "",
+      timeoutMs: 60_000,
+    });
+    expect(r.code).toBe(1);
+    expect(r.stderr).toContain("ENOENT");
+  });
   it("dispatchWithRetry does not retry an interrupted attempt", async () => {
     let n = 0;
     const spawn: Spawner = async () => {
