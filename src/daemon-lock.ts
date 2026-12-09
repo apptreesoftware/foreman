@@ -66,6 +66,9 @@ export function lockRefusal(instance: string, holder: number | null, lockPath: s
   return `foreman: instance ${instance} is already served by pid ${holder} (${lockPath}); stop it, or delete the lock file if pid ${holder} is not a foreman daemon`;
 }
 
+/** Test seams: `pause` is called at named points inside a takeover; `wait` is the post-takeover delay. */
+export type LockDeps = { pause?: (point: string) => void; wait?: (ms: number) => void };
+
 function sleepMs(ms: number): void {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
@@ -81,24 +84,56 @@ const BREAK_WAIT_MS = 3_000;
  * another had just taken in its place (two of twenty racing processes both won, in the test).
  * The lock is removed only if it still names `seen`; true when ours is now linked in place.
  */
-function takeOver(path: string, temp: string, seen: number | null): boolean {
+function takeOver(
+  path: string,
+  temp: string,
+  seen: number | null,
+  pause: (point: string) => void,
+): boolean {
   const breakPath = `${path}.break`;
   const deadline = Date.now() + BREAK_WAIT_MS;
   while (!tryLink(temp, breakPath)) {
     // A process killed inside its takeover leaves the file behind; it must not block for ever.
     try {
-      if (Date.now() - statSync(breakPath).mtimeMs > BREAK_ABANDONED_MS) unlinkSync(breakPath);
+      const before = statSync(breakPath);
+      if (Date.now() - before.mtimeMs > BREAK_ABANDONED_MS) {
+        pause("abandon");
+        // Another starter may have cleared it and linked its own since: remove only the file we
+        // judged abandoned, never a live takeover's.
+        removeIfSame(breakPath, before);
+      }
     } catch {
       // Gone already: try again.
     }
     if (Date.now() > deadline) return false;
     sleepMs(5);
   }
+  // The break file is a hard link of our temp file: same inode, and no window to stat it gone.
+  const mine = statSync(temp);
   try {
-    if (existsSync(path) && holderOf(path) === seen) unlinkSync(path);
+    pause("takeover");
+    if (existsSync(path) && holderOf(path) === seen) removeIfExists(path);
     return tryLink(temp, path);
   } finally {
-    unlinkSync(breakPath);
+    removeIfSame(breakPath, mine);
+  }
+}
+
+function removeIfExists(path: string): void {
+  try {
+    unlinkSync(path);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+  }
+}
+
+/** Unlinks `path` only while it is still the file `was` describes; already gone is success. */
+function removeIfSame(path: string, was: { ino: number; dev: number }): void {
+  try {
+    const now = statSync(path);
+    if (now.ino === was.ino && now.dev === was.dev) unlinkSync(path);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
   }
 }
 
@@ -116,7 +151,9 @@ export function acquireDaemonLock(
   pid: number,
   pidAlive: (pid: number) => boolean,
   isDaemon: (pid: number) => boolean = () => true,
+  deps: LockDeps = {},
 ): LockResult {
+  const pause = deps.pause ?? (() => {});
   const path = join(dir, LOCK_FILENAME);
   const temp = join(dir, `${LOCK_FILENAME}.${pid}.${randomBytes(6).toString("hex")}`);
   writeFileSync(temp, `${pid}\n`, { flag: "wx" });
@@ -136,7 +173,7 @@ export function acquireDaemonLock(
     const seen = holderOf(path);
     if (seen === pid) return held;
     if (seen !== null && pidAlive(seen) && isDaemon(seen)) return { ok: false, holder: seen };
-    if (takeOver(path, temp, seen)) return held;
+    if (takeOver(path, temp, seen, pause)) return held;
     return { ok: false, holder: holderOf(path) };
   } finally {
     try {

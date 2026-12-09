@@ -1,5 +1,13 @@
 import { type ChildProcess, spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  unlinkSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -97,6 +105,51 @@ describe("acquireDaemonLock", () => {
   });
 });
 
+describe("acquireDaemonLock and the break file", () => {
+  const staleBreak = (d: string) => {
+    const b = join(d, `${LOCK_FILENAME}.break`);
+    writeFileSync(b, "");
+    const old = new Date(Date.now() - 60_000);
+    utimesSync(b, old, old);
+    return b;
+  };
+  it("does not throw when the break file is cleared under it, and still takes the lock", () => {
+    const d = dir();
+    writeFileSync(join(d, LOCK_FILENAME), "200\n");
+    const b = join(d, `${LOCK_FILENAME}.break`);
+    const r = acquireDaemonLock(
+      d,
+      100,
+      () => false,
+      () => true,
+      { pause: (p) => p === "takeover" && unlinkSync(b), wait: () => {} },
+    );
+    expect(r.ok).toBe(true);
+    expect(readFileSync(join(d, LOCK_FILENAME), "utf8").trim()).toBe("100");
+  });
+  it("leaves a break file another starter linked after it judged the old one abandoned", () => {
+    const d = dir();
+    writeFileSync(join(d, LOCK_FILENAME), "200\n");
+    const b = staleBreak(d);
+    const r = acquireDaemonLock(
+      d,
+      100,
+      () => false,
+      () => true,
+      {
+        pause: (p) => {
+          if (p !== "abandon") return;
+          unlinkSync(b);
+          writeFileSync(b, "other takeover\n");
+        },
+        wait: () => {},
+      },
+    );
+    expect(r.ok).toBe(false);
+    expect(readFileSync(b, "utf8")).toBe("other takeover\n");
+  }, 10000);
+});
+
 describe("isForemanDaemonCommand", () => {
   it("is true for a foreman daemon's command line, from launchd, start or a clone", () => {
     expect(
@@ -146,7 +199,8 @@ describe("lockRefusal", () => {
 // (so its lock stays live) until the test ends it.
 const CHILD = `
 import { existsSync } from "node:fs";
-const [, , mod, dir, go] = process.argv;
+const [, , mod, dir, go, pauseMs] = process.argv;
+const pause = Number(pauseMs) > 0 ? () => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Number(pauseMs)) : undefined;
 const { acquireDaemonLock } = await import(mod);
 const alive = (p) => { try { process.kill(p, 0); return true; } catch { return false; } };
 setTimeout(() => process.exit(3), 30000).unref();
@@ -154,7 +208,7 @@ process.stdout.write("ready\\n");
 while (!existsSync(go)) {}
 let out;
 try {
-  const r = acquireDaemonLock(dir, process.pid, alive);
+  const r = acquireDaemonLock(dir, process.pid, alive, () => true, { pause });
   out = { pid: process.pid, ok: r.ok, holder: r.ok ? null : r.holder };
 } catch (e) {
   out = { pid: process.pid, error: String(e) };
@@ -167,21 +221,36 @@ const MOD = pathToFileURL(join(import.meta.dirname, "daemon-lock.ts")).href;
 
 type Report = { pid: number; ok?: boolean; holder?: number | null; error?: string };
 
-async function race(n: number, seed: string | null): Promise<{ reports: Report[]; dir: string }> {
+async function race(
+  n: number,
+  seed: string | null,
+  opts: { staleBreak?: boolean; pauseMs?: number } = {},
+): Promise<{ reports: Report[]; dir: string }> {
   const dir = mkdtempSync(join(tmpdir(), "lock-race-"));
   const scratch = mkdtempSync(join(tmpdir(), "lock-race-bin-"));
   const script = join(scratch, "child.mjs");
   const go = join(scratch, "go");
   writeFileSync(script, CHILD);
   if (seed !== null) writeFileSync(join(dir, LOCK_FILENAME), seed);
+  if (opts.staleBreak) {
+    // What a takeover killed mid-way leaves behind: a break file well past its abandonment time.
+    const b = join(dir, `${LOCK_FILENAME}.break`);
+    writeFileSync(b, "");
+    const old = new Date(Date.now() - 60_000);
+    utimesSync(b, old, old);
+  }
   const children: ChildProcess[] = [];
   try {
     const lines = await Promise.all(
       Array.from({ length: n }, () => {
-        const c = spawn(process.execPath, ["--import", "tsx", script, MOD, dir, go], {
-          cwd: ROOT,
-          stdio: ["ignore", "pipe", "inherit"],
-        });
+        const c = spawn(
+          process.execPath,
+          ["--import", "tsx", script, MOD, dir, go, String(opts.pauseMs ?? 0)],
+          {
+            cwd: ROOT,
+            stdio: ["ignore", "pipe", "inherit"],
+          },
+        );
         children.push(c);
         return new Promise<{ ready: Promise<void>; report: Promise<Report> }>((ok) => {
           let buf = "";
@@ -233,4 +302,7 @@ describe("acquireDaemonLock across real processes", () => {
   it("lets exactly one of 20 racing processes take over a stale lock", async () => {
     check(await race(20, "999999\n"));
   }, 60000);
+  it("lets exactly one of 20 take over a stale lock when a killed takeover left its break file", async () => {
+    check(await race(20, "999999\n", { staleBreak: true, pauseMs: 30 }));
+  }, 90000);
 });
