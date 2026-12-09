@@ -59,7 +59,7 @@ export async function runDaemon(
       : acquireDaemonLock(STATE_DIR, process.pid, pidAlive, isForemanDaemon);
   if (daemonLock && !daemonLock.ok) {
     process.stderr.write(
-      `${lockRefusal(instance.name, daemonLock.holder, join(STATE_DIR, LOCK_FILENAME))}\n`,
+      `${lockRefusal(instance.name, daemonLock.holder, join(STATE_DIR, LOCK_FILENAME), daemonLock.takingOver)}\n`,
     );
     process.exit(2);
   }

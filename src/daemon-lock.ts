@@ -7,7 +7,9 @@ import { join } from "node:path";
 export const LOCK_FILENAME = "daemon.lock";
 
 /** `holder` is null only when the lock is held but its file names no pid. */
-export type LockResult = { ok: true; release: () => void } | { ok: false; holder: number | null };
+export type LockResult =
+  | { ok: true; release: () => void }
+  | { ok: false; holder: number | null; takingOver?: true };
 
 function parsePid(text: string): number | null {
   const n = Number(text.trim());
@@ -60,14 +62,25 @@ export function isForemanDaemon(pid: number): boolean {
 }
 
 /** The line `foreman run` exits with when another daemon holds the instance. */
-export function lockRefusal(instance: string, holder: number | null, lockPath: string): string {
+export function lockRefusal(
+  instance: string,
+  holder: number | null,
+  lockPath: string,
+  takingOver = false,
+): string {
+  if (takingOver)
+    return `foreman: instance ${instance} is being taken over by another start; try again`;
   if (holder === null)
     return `foreman: instance ${instance} is being taken by another process (${lockPath}); try again, or delete the lock file if no foreman daemon serves it`;
   return `foreman: instance ${instance} is already served by pid ${holder} (${lockPath}); stop it, or delete the lock file if pid ${holder} is not a foreman daemon`;
 }
 
 /** Test seams: `pause` is called at named points inside a takeover; `wait` is the post-takeover delay. */
-export type LockDeps = { pause?: (point: string) => void; wait?: (ms: number) => void };
+export type LockDeps = {
+  pause?: (point: string) => void;
+  wait?: (ms: number) => void;
+  breakWaitMs?: number;
+};
 
 function sleepMs(ms: number): void {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
@@ -91,9 +104,10 @@ function takeOver(
   temp: string,
   seen: number | null,
   pause: (point: string) => void,
-): boolean {
+  waitMs: number,
+): "taken" | "lost" | "gave-up" {
   const breakPath = `${path}.break`;
-  const deadline = Date.now() + BREAK_WAIT_MS;
+  const deadline = Date.now() + waitMs;
   while (!tryLink(temp, breakPath)) {
     // A process killed inside its takeover leaves the file behind; it must not block for ever.
     try {
@@ -107,7 +121,7 @@ function takeOver(
     } catch {
       // Gone already: try again.
     }
-    if (Date.now() > deadline) return false;
+    if (Date.now() > deadline) return "gave-up";
     sleepMs(5);
   }
   // The break file is a hard link of our temp file: same inode, and no window to stat it gone.
@@ -115,7 +129,7 @@ function takeOver(
   try {
     pause("takeover");
     if (existsSync(path) && holderOf(path) === seen) removeIfExists(path);
-    return tryLink(temp, path);
+    return tryLink(temp, path) ? "taken" : "lost";
   } finally {
     removeIfSame(breakPath, mine);
   }
@@ -175,14 +189,20 @@ export function acquireDaemonLock(
     const seen = holderOf(path);
     if (seen === pid) return held;
     if (seen !== null && pidAlive(seen) && isDaemon(seen)) return { ok: false, holder: seen };
-    if (takeOver(path, temp, seen, pause)) {
+    const outcome = takeOver(path, temp, seen, pause, deps.breakWaitMs ?? BREAK_WAIT_MS);
+    if (outcome === "taken") {
       // A takeover that raced another one can still have been undone: look again before
       // anything is started on the strength of this lock.
       (deps.wait ?? sleepMs)(CONFIRM_MS);
       const now = holderOf(path);
       return now === pid ? held : { ok: false, holder: now };
     }
-    return { ok: false, holder: holderOf(path) };
+    const now = holderOf(path);
+    // Gave up on someone else's takeover and nobody live holds the lock: say so, rather than
+    // naming a dead pid as if it served the instance.
+    if (outcome === "gave-up" && (now === null || !pidAlive(now)))
+      return { ok: false, holder: now, takingOver: true };
+    return { ok: false, holder: now };
   } finally {
     try {
       unlinkSync(temp);

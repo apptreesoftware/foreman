@@ -180,6 +180,45 @@ describe("acquireDaemonLock confirming a takeover", () => {
   });
 });
 
+describe("acquireDaemonLock giving up on another takeover", () => {
+  const give = (holderAlive: boolean) => {
+    const d = dir();
+    writeFileSync(join(d, LOCK_FILENAME), "200\n");
+    // Someone else's takeover is in progress: a fresh break file that never goes away.
+    writeFileSync(join(d, `${LOCK_FILENAME}.break`), "");
+    return acquireDaemonLock(
+      d,
+      100,
+      (pid) => pid === 200 && holderAlive,
+      () => true,
+      { breakWaitMs: 50 },
+    );
+  };
+  it("says it is being taken over when the old holder is dead", () => {
+    expect(give(false)).toEqual({ ok: false, holder: 200, takingOver: true });
+  });
+  it("names the live holder when there is one, as before", () => {
+    // seen is live here, so it never reaches takeover: the plain refusal.
+    expect(give(true)).toEqual({ ok: false, holder: 200 });
+  });
+  it("words the refusal", () => {
+    expect(lockRefusal("widgets", 200, "/x/daemon.lock", true)).toBe(
+      "foreman: instance widgets is being taken over by another start; try again",
+    );
+  });
+  it("starts the abandonment clock at the break file's mtime, not at the start of the attempt", () => {
+    const d = dir();
+    writeFileSync(join(d, LOCK_FILENAME), "200\n");
+    const b = join(d, `${LOCK_FILENAME}.break`);
+    writeFileSync(b, "");
+    const old = new Date(Date.now() - 11_000);
+    utimesSync(b, old, old);
+    const t = Date.now();
+    expect(acquireDaemonLock(d, 100, () => false, undefined, { wait: () => {} }).ok).toBe(true);
+    expect(Date.now() - t).toBeLessThan(1000);
+  });
+});
+
 describe("isForemanDaemonCommand", () => {
   it("is true for a foreman daemon's command line, from launchd, start or a clone", () => {
     expect(
