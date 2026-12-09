@@ -2,6 +2,7 @@ import { existsSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { loadConfig } from "../config.ts";
 import { Controller, Mutex } from "../control.ts";
+import { acquireDaemonLock } from "../daemon-lock.ts";
 import { describeDoctorPage, readDoctorReport } from "../doctor.ts";
 import { clashCheck, endpointClashes, otherEndpoints } from "../endpoint.ts";
 import { realExec } from "../exec.ts";
@@ -15,6 +16,7 @@ import { buildSnapshot, ensureLogin, realCtx, runForever, runOnce } from "../loo
 import { applyUnblock, applyUnblockToBoard } from "../needs-you.ts";
 import { describeNext } from "../next.ts";
 import { applyOwnerAction, applyOwnerActionToBoard } from "../owner.ts";
+import { pidAlive } from "../pid-alive.ts";
 import { checkEnv, preflight } from "../preflight.ts";
 import { loadRepoConfigSafe, resolveTargetBranch } from "../repo-config.ts";
 import { boardTitles, describeSessionHistory } from "../session-history.ts";
@@ -88,6 +90,16 @@ export async function runDaemon(
     log("warn", "endpoint clash; holding the roles that need the endpoint", { clashes });
   const once = o.once;
   const dryRun = o.dryRun;
+  // One daemon per instance. Two each resume the other's open claims and start a second builder
+  // in the same worktree (issue #22: launchd's daemon and one from `foreman start` on 2026-12-01).
+  const daemonLock = once && dryRun ? null : acquireDaemonLock(STATE_DIR, process.pid, pidAlive);
+  if (daemonLock && !daemonLock.ok) {
+    process.stderr.write(
+      `foreman: instance ${instance.name} is already served by pid ${daemonLock.holder}; stop it first\n`,
+    );
+    process.exit(2);
+  }
+  if (daemonLock?.ok) process.on("exit", () => daemonLock.release());
   const hookLog = fileHookLog(STATE_DIR);
 
   const result = await preflight(cfg, {

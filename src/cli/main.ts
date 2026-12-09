@@ -9,6 +9,7 @@ import { realExec } from "../exec.ts";
 import type { Instance } from "../instance.ts";
 import { listInstances, resolveInstance } from "../instance.ts";
 import { launchdInstalled } from "../launchd-status.ts";
+import { pidAlive } from "../pid-alive.ts";
 import { readState } from "../state-file.ts";
 import { parseCli, parsePhase, USAGE } from "./args.ts";
 import { runCtl } from "./ctl.ts";
@@ -17,15 +18,6 @@ import { runDoctorCommand } from "./doctor.ts";
 import { runHookCommand } from "./hooks.ts";
 import { addInstance, formatList, parseWebPort } from "./instances.ts";
 import { launchdInstall, launchdLabel, launchdUninstall } from "./launchd.ts";
-
-function pidAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 /** Spawns `foreman -p <name> run` detached, with both streams appended to the instance's log. */
 function start(instance: Instance, out: (s: string) => void): number {
