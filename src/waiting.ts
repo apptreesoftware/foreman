@@ -135,6 +135,17 @@ export function describeWaiting(
       }
       continue;
     }
+    // A planner or phase-closer that ended blocked: the foreman starts nothing on this epic until
+    // the owner removes the label, so say so here; the Needs-you card lists non-epics only.
+    if (e.labels.includes("blocked")) {
+      const why = ei ? blockedReason(ei.comments) : "";
+      out.push({
+        kind: "human",
+        subject: `epic #${e.number}`,
+        detail: `epic #${e.number} blocked${why ? `: ${why}` : ""}; remove its blocked label to plan or close it again`,
+        since: ei?.updatedAt ?? null,
+      });
+    }
     // A drafted plan and a closed phase both park the epic on `needs-owner`; `plan-approved`
     // is what tells them apart, and the plan case also holds every other epic.
     if (e.labels.includes("needs-owner"))

@@ -458,3 +458,27 @@ describe("endpoint in Waiting", () => {
     expect(describeWaiting(snapshot(), INPUT).some((i) => i.kind === "endpoint")).toBe(false);
   });
 });
+
+describe("a blocked epic in Waiting", () => {
+  const INPUT = { host: "mac-a", preflight: null, stopPresent: false, todayCount: 0, cap: 10 };
+  it("says the phase waits for the owner, with the block reason", () => {
+    const e = epic({
+      number: 200,
+      phase: 2,
+      labels: ["epic", "phase:2", "agent-ready", "blocked"],
+    });
+    const ei = issue({
+      number: 200,
+      labels: ["epic", "phase:2", "agent-ready", "blocked"],
+      comments: [comment("blocked by planner: the spec has no phase 2 section")],
+    });
+    const items = describeWaiting(snapshot({ epics: [e], issues: [ei] }), INPUT);
+    expect(items).toContainEqual({
+      kind: "human",
+      subject: "epic #200",
+      detail:
+        "epic #200 blocked: the spec has no phase 2 section; remove its blocked label to plan or close it again",
+      since: ei.updatedAt,
+    });
+  });
+});

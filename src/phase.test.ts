@@ -107,6 +107,10 @@ describe("phaseActions", () => {
     };
     expect(phaseActions(snapshot({ epics: [closing], issues: [] }))).toEqual([]);
   });
+  it("does not close a blocked phase until the owner unblocks it", () => {
+    const blocked = { ...done, labels: [...done.labels, "blocked"] };
+    expect(phaseActions(snapshot({ epics: [blocked], issues: [] }))).toEqual([]);
+  });
   it("does not close while a phase-closer claim is open on the epic", () => {
     const epicIssue = issue({
       number: 100,
@@ -331,6 +335,12 @@ describe("nextUnplannedEpic", () => {
     expect(
       nextUnplannedEpic([ready({ labels: ["epic", "phase:2", "agent-ready", "plan-approved"] })]),
     ).toBeNull();
+  });
+  it("skips a blocked epic until the owner unblocks it", () => {
+    expect(
+      nextUnplannedEpic([ready({ labels: ["epic", "phase:2", "agent-ready", "blocked"] })]),
+    ).toBeNull();
+    expect(nextUnplannedEpic([ready()])?.number).toBe(200);
   });
   it("skips an epic that already awaits the owner", () => {
     expect(
