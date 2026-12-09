@@ -327,8 +327,8 @@ A plan's `.issues.json` may carry a `prerequisites` array beside `tasks`:
 
 ```json
 "prerequisites": [
-  { "title": "Test-user credentials file in the clone",
-    "body": "agent-tests/credentials.yaml with the four test logins." }
+  { "title": "Test account for the end-to-end checks",
+    "body": "A sign-in the tests can use, with its password in the clone's gitignored .env." }
 ]
 ```
 
