@@ -51,4 +51,4 @@ CI (`.github/workflows/ci.yml`) runs lint, typecheck, test, build on every push.
 
 ## Working on a served repository
 
-To dogfood a change: `npm link` here, then `pnpm build` after every change, then in the served repository `foreman -p <name> run --once --dry-run` before `start`. State lives under `~/.foreman/<name>/`; `foreman -p <name> stop` before touching it. Never run two daemons on one instance, and never point two instances at the same `repoDir`.
+To dogfood a change: `npm link` here, then `pnpm build` after every change, then in the served repository `foreman -p <name> run --once --dry-run` before `start`. State lives under `~/.foreman/<name>/`; `foreman -p <name> stop` before touching it. A second daemon on one instance refuses to start (`daemon.lock`), and never point two instances at the same `repoDir`.
