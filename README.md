@@ -511,13 +511,13 @@ When sessions start an application that something outside this machine must reac
 }
 ```
 
-Before a session of a role in `roles` (default: builder and validator), the foreman makes one GET to `url` and looks at who listens on `port`. The session starts when the tunnel answers at all (a bad gateway is fine: the session starts the application itself) and the port is free or held by a process started from one of this instance's worktrees. Otherwise no session of those roles starts; the status page shows the reason under Waiting and the next tick checks again. Sessions of other roles start as usual. The session's prompt names the URL and port.
+Before a session of a role in `roles` (default: builder and validator; `reviewer` may be listed too, the planner and phase-closer may not), the foreman makes one GET to `url` and looks at who listens on `port`. The session starts when the tunnel answers at all (a bad gateway is fine: the session starts the application itself) and the port is free or held by a process started from one of this instance's worktrees. Otherwise no session of those roles starts; the status page shows the reason under Waiting and the next tick checks again. Sessions of other roles start as usual. The session's prompt names the URL and port.
 
 `offline` is how your tunnel provider answers for an address with no tunnel behind it: a response header and its value. Without it only a connection that never answers counts as offline, because an offline address and an application's own 404 otherwise look the same.
 
 The foreman only looks. It never starts, stops or repoints a tunnel, and never stops a process: a leftover listener is the `after-session` hook's job.
 
-Two instances on one machine may not declare the same `url` or the same `port`. While they do, every instance that declares it starts no session of the roles that need it and shows the clash under Waiting, until one of the two configs is changed and the daemons are restarted.
+Two instances on one machine may not declare the same host in `url` (whatever the path or scheme) or the same `port`. While they do, every instance that declares it starts no session of the roles that need it and shows the clash under Waiting, until one of the two configs is changed and the daemons are restarted.
 
 ### `rules.md`
 
