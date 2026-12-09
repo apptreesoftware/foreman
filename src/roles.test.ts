@@ -221,3 +221,10 @@ describe("role prompts carry the config-denial convention", () => {
     }
   });
 });
+
+it("the planner prompt asks for owner prerequisites and shows the key", () => {
+  const planner = readFileSync(join(dir, "planner.md"), "utf8");
+  expect(planner).toContain('"prerequisites"');
+  expect(planner).toContain("Prerequisite");
+  expect(planner).toContain("only the owner can supply");
+});

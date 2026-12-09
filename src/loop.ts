@@ -53,6 +53,7 @@ import {
 import { matchedSkipLabels } from "./pick.ts";
 import { fetchOrigin, listPlanFilesOnMain, readPlanFileOnMain } from "./plans.ts";
 import { graphqlBudget, preflight } from "./preflight.ts";
+import { PREREQUISITE_LABEL, prerequisiteBody, prerequisiteFor } from "./prerequisites.ts";
 import { PACKAGE_ROOT, writeSessionFiles } from "./prompts.ts";
 import { ledgerInterrupt } from "./release.ts";
 import { defaultRepoConfig, type RepoConfig, resolveTargetBranch } from "./repo-config.ts";
@@ -956,10 +957,11 @@ async function applyPlan(ctx: Ctx, epicNumber: number, snapshot?: Snapshot): Pro
   // created issues would point their dependencies at whatever the bad placeholder became.
   const placeholderErrors = planPlaceholderErrors(planFile);
   if (placeholderErrors.length > 0) throw new Error(`${file}: ${placeholderErrors.join("; ")}`);
-  await ensurePlanLabels(
-    gh,
-    planFile.tasks.flatMap((t) => t.labels),
-  );
+  const prerequisites = planFile.prerequisites ?? [];
+  await ensurePlanLabels(gh, [
+    ...planFile.tasks.flatMap((t) => t.labels),
+    ...(prerequisites.length > 0 ? ["needs-owner", PREREQUISITE_LABEL] : []),
+  ]);
   // One board read for the whole plan. This used to be one `listIssues` per task, which is a
   // `gh project item-list` each time; a twenty-task plan tripped GitHub's rate limiter, the
   // tick failed, and the retry started the same storm again.
@@ -977,6 +979,28 @@ async function applyPlan(ctx: Ctx, epicNumber: number, snapshot?: Snapshot): Pro
     );
     return cache;
   };
+  // Owner prerequisites are filed before any task is created or armed: a task must never be
+  // Ready while its phase's prerequisites are not yet filed, or an apply that dies in between
+  // leaves the next tick a Ready task with nothing holding it back. Matched by title and
+  // the body line among the issues this tick read. A tick that read only open issues can
+  // re-file one the owner closed between a failed apply and its retry; that window is the
+  // few minutes of one retry, and the cost is a duplicate issue the owner closes.
+  for (const p of prerequisites) {
+    const filed = issues.find((i) => i.title === p.title && prerequisiteFor(i.body) === epicNumber);
+    if (filed) {
+      // An earlier attempt can have created the issue and died before it reached the board; an
+      // open one with no board item would otherwise stay off the board for good.
+      if (filed.state === "OPEN" && filed.itemId === null)
+        await gh.setStatus(await gh.addToProject(filed.number), "Backlog");
+      continue;
+    }
+    const number = await gh.createIssue({
+      title: p.title,
+      body: prerequisiteBody(p.body, epicNumber),
+      labels: ["needs-owner", PREREQUISITE_LABEL],
+    });
+    await gh.setStatus(await gh.addToProject(number), "Backlog");
+  }
   // Every task's number first, so a body's `{{task:K}}` can name a task created after it.
   const numbers: number[] = [];
   const created = new Set<number>();

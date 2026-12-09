@@ -406,3 +406,31 @@ describe("describeWaiting", () => {
     expect(kinds(s)).toEqual(["ci:PR #11", "dependency:#4", "phase_gate:epic #10"]);
   });
 });
+
+describe("prerequisites in Waiting", () => {
+  const INPUT = { host: "mac-a", preflight: null, stopPresent: false, todayCount: 0, cap: 10 };
+  const prerequisite = (over: Parameters<typeof issue>[0] = {}) =>
+    issue({
+      number: 42,
+      title: "Credentials file",
+      body: "Put it in the clone.\n\nPrerequisite for: #1",
+      labels: ["needs-owner", "prerequisite"],
+      status: "Backlog",
+      ...over,
+    });
+  it("lists an open prerequisite as waiting on a person, naming its epic", () => {
+    const items = describeWaiting(snapshot({ issues: [prerequisite()] }), INPUT);
+    expect(items).toContainEqual({
+      kind: "human",
+      subject: "#42",
+      detail: "prerequisite for epic #1: Credentials file",
+      since: expect.any(String),
+    });
+    // The generic needs-owner loop must not list it a second time.
+    expect(items.filter((i) => i.subject === "#42")).toHaveLength(1);
+  });
+  it("lists nothing for a closed prerequisite", () => {
+    const none = describeWaiting(snapshot({ issues: [prerequisite({ state: "CLOSED" })] }), INPUT);
+    expect(none.filter((i) => i.subject === "#42")).toEqual([]);
+  });
+});

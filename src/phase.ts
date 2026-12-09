@@ -12,6 +12,19 @@ export const PlanIssuesSchema = z.object({
       labels: z.array(z.string()),
     }),
   ),
+  /**
+   * What only the owner can supply before any task can succeed. Each becomes a `needs-owner`
+   * issue that holds the epic's tasks until the owner closes it. Optional so that every plan
+   * written before this existed still parses to the same value.
+   */
+  prerequisites: z
+    .array(
+      z.object({
+        title: z.string().min(1),
+        body: z.string().min(1),
+      }),
+    )
+    .optional(),
 });
 export type PlanIssues = z.infer<typeof PlanIssuesSchema>;
 

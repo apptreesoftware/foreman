@@ -7,6 +7,7 @@ import {
   touchesOverlap,
 } from "./github.ts";
 import { ciRerunCount, fixRound, openClaim } from "./ledger.ts";
+import { heldEpics } from "./prerequisites.ts";
 import { defaultRepoConfig, type RepoConfig } from "./repo-config.ts";
 import type { Epic, Issue, PullRequest, Size, Snapshot } from "./types.ts";
 
@@ -86,12 +87,16 @@ function inFlightTouches(s: Snapshot): string[][] {
 export function buildCandidates(s: Snapshot, repo: RepoConfig = defaultRepoConfig()): Candidate[] {
   const held = new Set(heldPhases(s, repo));
   const busy = inFlightTouches(s);
+  // An epic with an open owner prerequisite builds nothing: a builder started now would find
+  // out mid-task what the plan already knew was missing.
+  const awaitingOwner = heldEpics(s.issues);
   // `parentEpicOf` is a filter of its own: the `Parent epic: #N` line is what ties a task to its
   // epic, and everything downstream (phase progress, hold-the-phase, the phase close) reads it. An
   // issue made by hand without one is left alone rather than started and orphaned.
   return s.issues
     .filter((i) => i.state === "OPEN" && i.status === "Ready" && i.labels.includes("agent-ready"))
     .filter((i) => parentEpicOf(i.body) !== null)
+    .filter((i) => !awaitingOwner.has(parentEpicOf(i.body) as number))
     .filter((i) => !i.labels.includes("blocked") && !i.labels.includes("epic"))
     .filter((i) => openClaim(i.comments) === null)
     .filter((i) => depsClosed(i, s.issues))

@@ -11,6 +11,7 @@ import {
   targetOf,
 } from "./phase.ts";
 import { heldPhases, issuePhase } from "./pick.ts";
+import { openPrerequisites, prerequisiteFor } from "./prerequisites.ts";
 import { defaultRepoConfig, type RepoConfig } from "./repo-config.ts";
 import { WAIT_KINDS, type WaitItem } from "./state-file.ts";
 import type { Snapshot } from "./types.ts";
@@ -81,6 +82,17 @@ export function describeWaiting(
         detail: `phase ${e.phase} paused (foreman:pause on #${e.number})`,
         since: null,
       });
+  }
+  // An open prerequisite carries `needs-owner`, so the generic non-epic loop below would list it
+  // a second time as a bare "needs owner"; this entry names its epic.
+  const prerequisites = openPrerequisites(s.issues);
+  for (const p of prerequisites) {
+    out.push({
+      kind: "human",
+      subject: `#${p.number}`,
+      detail: `prerequisite for epic #${prerequisiteFor(p.body)}: ${p.title}`,
+      since: p.updatedAt,
+    });
   }
   for (const e of [...s.epics].sort((a, b) => a.phase - b.phase)) {
     if (e.state !== "OPEN") continue;
@@ -181,7 +193,7 @@ export function describeWaiting(
   // Non-epic issues parked on a human. The epics have their own loop above and their own card;
   // these used to have nowhere to show at all, so they sat unanswered.
   for (const x of s.issues) {
-    if (x.state !== "OPEN" || isEpic(x.number)) continue;
+    if (x.state !== "OPEN" || isEpic(x.number) || prerequisites.includes(x)) continue;
     const decision = x.labels.includes("decision");
     if (!decision && !x.labels.includes("needs-owner")) continue;
     out.push({

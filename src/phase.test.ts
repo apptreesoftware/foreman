@@ -372,3 +372,43 @@ describe("nextUnplannedEpic", () => {
     expect(nextUnplannedEpic([ready({ state: "CLOSED" })])).toBeNull();
   });
 });
+
+describe("PlanIssuesSchema prerequisites", () => {
+  const task = { title: "t", body: "b", labels: ["phase:1"] };
+  it("accepts a plan without the array, as every existing plan is", () => {
+    const p = PlanIssuesSchema.parse({ epic: 1, tasks: [task] });
+    expect(p.prerequisites).toBeUndefined();
+  });
+  it("accepts prerequisites", () => {
+    const p = PlanIssuesSchema.parse({
+      epic: 1,
+      tasks: [task],
+      prerequisites: [
+        { title: "Credentials file", body: "Put it in the clone." },
+        { title: "Limited-rights test user", body: "Ask the administrators." },
+      ],
+    });
+    expect(p.prerequisites?.map((x) => x.title)).toEqual([
+      "Credentials file",
+      "Limited-rights test user",
+    ]);
+  });
+  it("refuses an empty title or body", () => {
+    for (const bad of [
+      { title: "", body: "b" },
+      { title: "t", body: "" },
+    ])
+      expect(() =>
+        PlanIssuesSchema.parse({ epic: 1, tasks: [task], prerequisites: [bad] }),
+      ).toThrow();
+  });
+  it("still parses an old plan whose entry carries a check, and drops the check", () => {
+    const p = PlanIssuesSchema.parse({
+      epic: 1,
+      tasks: [task],
+      prerequisites: [{ title: "t", body: "b", check: "test -s a.yaml" }],
+    });
+    expect(p.prerequisites?.[0]).toEqual({ title: "t", body: "b" });
+    expect(p.prerequisites?.[0]).not.toHaveProperty("check");
+  });
+});
