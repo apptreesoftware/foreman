@@ -120,7 +120,7 @@ describe("role prompts", () => {
     const planner = readFileSync(join(dir, "planner.md"), "utf8");
     for (const s of [
       "in two sessions",
-      "the notes name the stage",
+      "The notes name the stage",
       "## Earlier draft",
       "records the closed PR's number and URL",
       "start from `gh pr diff <n>`",
