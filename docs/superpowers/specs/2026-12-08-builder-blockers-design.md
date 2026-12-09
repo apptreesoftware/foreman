@@ -31,11 +31,11 @@ A second served repository (FAMIS) starts beside MC on one Mac and no session st
 | Scope and order | §1 prerequisites hold (#17), §2 endpoint check (#21), §3 live-session guard (#22), §4 two-stage planner (#20). §5 the `continue` outcome (#19) is held behind a measurement. One PR per section |
 | Why this order | §1 and §2 overlap nothing merged and FAMIS's setup needs both. §3 is a safety net whose trigger is probably already fixed. §4 is independent |
 | #21 | No lease. One URL and one port per served repository; foreman checks, never locks, never starts or repoints a tunnel. Owner, 2026-12-07 |
-| #17 `check` command | Included |
+| #17 `check` command | Deferred after review; see §1 |
 | #19 | Not built now. If the measurement in §5 says it is needed, it is built from the 2026-11-30 design, not from a new one |
 | Verification | Automated tests only. No deliberate restart of a serving daemon (owner, 2026-12-08) |
 | Review | Owner first; the package author after the owner's review |
-| Fixed process | §1 adds a label and an issue-body line; §4 adds an outcome (`researched`); §5, if built, adds an outcome (`continue`) and a ledger line. Each PR description names its change to what `CLAUDE.md` calls fixed |
+| Fixed process | §1 adds a label and an issue-body line (and no comment format, now that checks are deferred); §4 adds an outcome (`researched`); §5, if built, adds an outcome (`continue`) and a ledger line. Each PR description names its change to what `CLAUDE.md` calls fixed |
 | Naming | The config block is `endpoint`: nothing in `src/`, `roles/` or `settings/` names a product. Every addition to `.foreman/config.json` and to the plan file is optional and defaults to today's behaviour |
 
 ## 1. Owner prerequisites hold the phase (#17)
@@ -45,22 +45,20 @@ A second served repository (FAMIS) starts beside MC on one Mac and no session st
 ```json
 "prerequisites": [
   { "title": "Test-user credentials file in the clone",
-    "body": "agent-tests/credentials.yaml with the four test logins.",
-    "check": "test -s agent-tests/credentials.yaml" }
+    "body": "agent-tests/credentials.yaml with the four test logins." }
 ]
 ```
 
-`check` is optional. The planner prompt asks for the list by kind: credential files, env and secret keys on the test apps, accounts and test users, external services, CLI minimum version, tunnel and port, owner-only infrastructure, test data that must exist.
+The planner prompt asks for the list by kind: credential files, env and secret keys on the test apps, accounts and test users, external services, CLI minimum version, tunnel and port, owner-only infrastructure, test data that must exist.
 
-**`apply_plan`.** Each entry becomes an issue: title as given, labels `needs-owner` and a new label `prerequisite`, body ending with the line `Prerequisite for: #<epic>`, on the board at Backlog. Idempotent: an entry whose title already exists under that epic is not filed again.
+**`apply_plan`.** Prerequisites are filed before any task is given `agent-ready`, so a half-failed apply can never leave a task ready with its prerequisites unfiled. Each entry becomes an issue: title as given, labels `needs-owner` and a new label `prerequisite`, body ending with the line `Prerequisite for: #<epic>`, on the board at Backlog. Idempotent: an entry whose title already exists under that epic is not filed again.
 
-**The hold.** While any open issue carries `Prerequisite for: #<epic>`, no task of that epic is a candidate (`buildCandidates`). Waiting lists each with the affordance decisions have, which for a prerequisite closes the issue. An epic with none, or with all closed, behaves as today.
+**The hold.** While any open issue carries `Prerequisite for: #<epic>`, no task of that epic is a candidate (`buildCandidates`). Waiting lists each by issue number; the owner closes the issue on GitHub. There is no one-click close on the status page in this change. An epic with none, or with all closed, behaves as today.
 
-**Checks.** Each tick, for each open prerequisite with a `check`, foreman runs the command in the clone with a 30-second timeout. Exit 0 closes the issue with a comment naming the command and the time. Any other result leaves it open and records the last failure for the status page; it is never a daemon error. Check commands arrive in the plan PR the owner approves; foreman runs nothing from an unmerged plan.
+**Checks: deferred (owner, 2026-12-09).** An earlier version of this section let an entry carry a `check` command that foreman ran each tick, closing the issue on exit 0. It was built, reviewed and removed. The command was read from the plan file as it stands on the target branch, and a task PR that edits that file is reviewed and merged with no owner step, so foreman could run a command the owner never approved, outside the headless allow and deny lists. The review also found that a timed-out check leaves child processes behind, that slow checks delay every other action of the tick, and that a failure's output would be posted to the issue. Checks are to be designed separately, with the command pinned to what the owner approved. Until then the owner closes each prerequisite issue, and foreman runs no command for one.
 
 **Acceptance.**
 - A plan with N prerequisites files N `needs-owner` + `prerequisite` issues and dispatches no builder for that epic until all are closed.
-- A prerequisite whose check passes is closed without the owner; one whose check fails stays open and shows the failure.
 - `foreman status` and the web Waiting section list open prerequisites.
 - A plan with none behaves as today.
 
@@ -132,7 +130,7 @@ Acceptance: a planner stopped after research leaves a committed research file an
 
 ## Testing
 
-Vitest, no network, as the package's other tests. New pure functions with recorded fixtures: the prerequisite hold in `buildCandidates` and the check runner (§1); the tunnel-answer classifier, the port-listener parser and the cross-instance clash check (§2); the `ps` parser and the two-result case (§3). The fake `claude` scripts of §3 stay as fixtures. The fixture repository gains an `endpoint` block and a plan with prerequisites. No test restarts or interrupts a serving daemon.
+Vitest, no network, as the package's other tests. New pure functions with recorded fixtures: the prerequisite grammar and the hold in `buildCandidates` (§1); the tunnel-answer classifier, the port-listener parser and the cross-instance clash check (§2); the `ps` parser and the two-result case (§3). The fake `claude` scripts of §3 stay as fixtures. The fixture repository gains an `endpoint` block and a plan with prerequisites. No test restarts or interrupts a serving daemon.
 
 ## Rollout
 
