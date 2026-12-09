@@ -24,7 +24,7 @@ describe("role prompts", () => {
       reviewer: ["approved", "changes_requested"],
       validator: ["passed", "failed"],
       "phase-closer": ["phase_closed"],
-      planner: ["plan_drafted"],
+      planner: ["plan_drafted", "researched"],
     };
     for (const r of roles) {
       const text = read(r);
@@ -103,6 +103,37 @@ describe("role prompts", () => {
     const planner = readFileSync(join(dir, "planner.md"), "utf8");
     expect(planner).toContain("Parent epic: #<epic>");
     expect(planner).toContain(".issues.json");
+  });
+  it("planner runs in two stages and keeps its draft-stage contract", () => {
+    const planner = readFileSync(join(dir, "planner.md"), "utf8");
+    for (const s of [
+      "Research stage",
+      "Draft stage",
+      "researched",
+      "-phase-NN-research.md",
+      "plan_drafted",
+      '"prerequisites"',
+    ])
+      expect(planner, s).toContain(s);
+  });
+  it("planner covers both stages in its opening and carries an earlier draft into the draft", () => {
+    const planner = readFileSync(join(dir, "planner.md"), "utf8");
+    for (const s of [
+      "in two sessions",
+      "The notes name the stage",
+      "## Earlier draft",
+      "records the closed PR's number and URL",
+      "start from `gh pr diff <n>`",
+      "instead of drafting from scratch",
+      "no research file is on the branch",
+      "do the research stage's reading now",
+      "write and commit the research file, then draft in the same session",
+      "never return `researched` in the draft stage",
+      "by the glob the notes give",
+    ])
+      expect(planner, s).toContain(s);
+    expect(planner).not.toContain("Draft the plan; do not start work");
+    expect(planner).not.toContain("named in the notes");
   });
   it("builder writes decisions in the layout the foreman and decisions page parse", () => {
     const builder = readFileSync(join(dir, "builder.md"), "utf8");

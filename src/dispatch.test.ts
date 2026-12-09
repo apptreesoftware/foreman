@@ -11,6 +11,8 @@ import {
   type DispatchRequest,
   dispatchWithRetry,
   ensureWorktree,
+  OUTCOME_JSON_SCHEMA,
+  OutcomeSchema,
   parseResult,
   realSpawn,
   runSession,
@@ -224,6 +226,12 @@ describe("parseResult", () => {
     const g = parseResult("nothing here", true);
     expect(g.subtype).toBe("no_result");
     expect(g.timedOut).toBe(true);
+  });
+  it("accepts the researched outcome in the schema and the JSON schema", () => {
+    expect(OutcomeSchema.parse({ outcome: "researched", pr: null, notes: "x" }).outcome).toBe(
+      "researched",
+    );
+    expect(OUTCOME_JSON_SCHEMA.properties.outcome.enum).toContain("researched");
   });
   it("rejects an invalid structured outcome", () => {
     const r = parseResult(okJson().replace('"pr_opened"', '"banana"'), false);

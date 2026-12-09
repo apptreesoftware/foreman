@@ -177,3 +177,32 @@ export function lastUnblockedAt(comments: Comment[]): string | null {
       .at(-1) ?? null
   );
 }
+
+const FINISHED = /^session ([0-9a-f-]{36}) finished on \S+: outcome=(\S+)/;
+
+/**
+ * Which stage the next planner session for this epic is in, read from the epic's own ledger.
+ * Draft once a planner session finished `researched`; it stays draft through later planner
+ * sessions that were blocked or cut short, so the research is not lost, and goes back to
+ * research when a planner session finished `plan_drafted` (a re-plan starts over). Only
+ * sessions whose `session <id> … role=planner` line is on the issue count.
+ */
+export function plannerStage(
+  comments: Comment[],
+): { stage: "research" } | { stage: "draft"; sessionId: string } {
+  const roles = new Map<string, string>();
+  let stage: { stage: "research" } | { stage: "draft"; sessionId: string } = { stage: "research" };
+  for (const c of [...comments].sort((a, b) => a.createdAt.localeCompare(b.createdAt))) {
+    const body = c.body.trim();
+    const s = SESSION.exec(body);
+    if (s) {
+      roles.set(s[1] as string, s[3] as string);
+      continue;
+    }
+    const f = FINISHED.exec(body);
+    if (!f || roles.get(f[1] as string) !== "planner") continue;
+    if (f[2] === "researched") stage = { stage: "draft", sessionId: f[1] as string };
+    else if (f[2] === "plan_drafted") stage = { stage: "research" };
+  }
+  return stage;
+}

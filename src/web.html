@@ -972,7 +972,7 @@
     $("doctorBody").innerHTML = parts.join("");
     for (const b of $("doctorBody").querySelectorAll("[data-copy]")) b.onclick = () => navigator.clipboard.writeText(b.dataset.copy).then(() => toast("copied"), () => toast("could not copy", true));
   }
-  const outcomeClass = (o) => (/^(pr_opened|approved|passed|phase_closed|plan_drafted)$/.test(o) ? "ok" : /^(blocked|failed|aborted|error_max_turns|interrupted)$/.test(o) ? "bad" : "warn");
+  const outcomeClass = (o) => (/^(pr_opened|approved|passed|phase_closed|plan_drafted|researched)$/.test(o) ? "ok" : /^(blocked|failed|aborted|error_max_turns|interrupted)$/.test(o) ? "bad" : "warn");
   // Past 120 days a bar per day is thinner than a pixel; seven days per bar keeps it readable.
   function weekly(daily) {
     const out = [];

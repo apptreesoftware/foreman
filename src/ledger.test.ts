@@ -9,6 +9,7 @@ import {
   lastUnblockedAt,
   openClaim,
   parseClaim,
+  plannerStage,
   planPrStuckReported,
 } from "./ledger.ts";
 
@@ -171,5 +172,80 @@ describe("decision unblock ledger", () => {
     ];
     expect(lastUnblockedAt(cs)).toBe(hoursAgo(5));
     expect(lastUnblockedAt([comment("blocked by builder: x")])).toBeNull();
+  });
+});
+
+describe("plannerStage", () => {
+  const A = "11111111-1111-1111-1111-111111111111";
+  const B = "22222222-2222-2222-2222-222222222222";
+  const C = "33333333-3333-3333-3333-333333333333";
+  const session = (id: string, role: "planner" | "builder" | "phase-closer", h: number) =>
+    comment(fmt.session(id, "mac-a", role, 1), hoursAgo(h));
+  const finished = (id: string, outcome: string, h: number) =>
+    comment(fmt.finished(id, "mac-a", outcome, 3, 1, 5), hoursAgo(h));
+
+  it("is research when no planner session exists", () => {
+    expect(plannerStage([])).toEqual({ stage: "research" });
+  });
+  it("is research when the planner session has not finished", () => {
+    expect(plannerStage([session(A, "planner", 5)])).toEqual({ stage: "research" });
+  });
+  it("is draft, naming the session, once a planner session finished researched", () => {
+    expect(plannerStage([session(A, "planner", 5), finished(A, "researched", 4)])).toEqual({
+      stage: "draft",
+      sessionId: A,
+    });
+  });
+  it("stays draft when a later planner session was blocked: the research is kept", () => {
+    expect(
+      plannerStage([
+        session(A, "planner", 9),
+        finished(A, "researched", 8),
+        session(B, "planner", 5),
+        finished(B, "blocked", 4),
+      ]),
+    ).toEqual({ stage: "draft", sessionId: A });
+  });
+  it("stays draft when a later planner session ended with no outcome", () => {
+    expect(
+      plannerStage([
+        session(A, "planner", 9),
+        finished(A, "researched", 8),
+        session(B, "planner", 5),
+        finished(B, "error_max_turns", 4),
+      ]),
+    ).toEqual({ stage: "draft", sessionId: A });
+  });
+  it("starts over after a later planner session drafted the plan", () => {
+    expect(
+      plannerStage([
+        session(A, "planner", 9),
+        finished(A, "researched", 8),
+        session(B, "planner", 5),
+        finished(B, "plan_drafted", 4),
+      ]),
+    ).toEqual({ stage: "research" });
+  });
+  it("ignores researched from a builder or phase-closer session", () => {
+    expect(
+      plannerStage([
+        session(A, "builder", 9),
+        finished(A, "researched", 8),
+        session(B, "phase-closer", 5),
+        finished(B, "researched", 4),
+      ]),
+    ).toEqual({ stage: "research" });
+  });
+  it("sorts comments by time before reading them", () => {
+    expect(
+      plannerStage([
+        finished(B, "plan_drafted", 4),
+        finished(A, "researched", 8),
+        session(B, "planner", 5),
+        session(A, "planner", 9),
+        session(C, "planner", 2),
+        finished(C, "researched", 1),
+      ]),
+    ).toEqual({ stage: "draft", sessionId: C });
   });
 });

@@ -37,7 +37,7 @@ import { effortOf, type GitHubApi, modelOf, phaseOf } from "./github.ts";
 import type { HookName, HookResult } from "./hooks.ts";
 import { fileHookLog, parseSessionEnv, runHook } from "./hooks.ts";
 import { prLookupWanted, resolveLookup } from "./issue-prs.ts";
-import { fmt, openClaim, parseClaim, planAppliedAt } from "./ledger.ts";
+import { fmt, openClaim, parseClaim, planAppliedAt, plannerStage } from "./ledger.ts";
 import { ledgerSessionIds, liveSessionPids } from "./live-session.ts";
 import { log } from "./log.ts";
 import { createNotifier, type NotifyPort, noopNotify } from "./notify.ts";
@@ -372,6 +372,8 @@ interface RunRole {
   resumeSessionId: string | null;
   notes: string;
   rebase?: boolean;
+  /** Which stage a planner session was told it is in; unset for every other role. */
+  stage?: "research" | "draft";
 }
 
 /**
@@ -839,6 +841,33 @@ async function archiveArtifacts(ctx: Ctx, worktree: string, pr: number | null): 
   log("info", "archived validation artifacts", { pr, dest });
 }
 
+async function blockWithNote(ctx: Ctx, r: RunRole, reason: string): Promise<void> {
+  const n = r.issue.number;
+  await ctx.gh.addLabels("issue", n, ["blocked"]);
+  await ctx.gh.comment("issue", n, `blocked by ${r.role}: ${reason}`);
+  await ctx.gh.unassign(n, ctx.login);
+  await ctx.notify.send({ kind: "blocked", issue: n, title: r.issue.title, reason });
+}
+
+/**
+ * The planner's stage and the note that tells it. Read from the epic's ledger, so a planner cut
+ * short after the research stage is told the draft stage next time.
+ */
+function plannerStageNote(ctx: Ctx, issue: Issue): { stage: "research" | "draft"; notes: string } {
+  const st = plannerStage(issue.comments);
+  if (st.stage === "research")
+    return {
+      stage: "research",
+      notes:
+        "Stage: research. Write the research file and return researched. Do not write the plan or open a PR in this session.",
+    };
+  const nn = planPhaseNumber(issue.labels, parseSpecPath(issue.body) ?? "") ?? "NN";
+  return {
+    stage: "draft",
+    notes: `Stage: draft. The research stage finished in session ${st.sessionId}. Read the newest ${ctx.repo.plans.dir}/*-phase-${nn}-research.md on this branch and build the plan from it; do not re-derive what it already records.`,
+  };
+}
+
 async function applyOutcome(
   ctx: Ctx,
   r: RunRole,
@@ -879,16 +908,15 @@ async function applyOutcome(
       await setStatus(ctx, r.issue, "In Review");
       break;
     }
+    case "researched": {
+      // The planner's first stage: the research is committed and the epic stays assigned and In
+      // Progress, so the next tick plans it again, now in the draft stage.
+      if (r.role === "planner" && r.stage === "research") break;
+      await blockWithNote(ctx, r, "returned researched outside the research stage");
+      break;
+    }
     case "blocked":
-      await gh.addLabels("issue", n, ["blocked"]);
-      await gh.comment("issue", n, `blocked by ${r.role}: ${res.outcome.notes}`);
-      await gh.unassign(n, ctx.login);
-      await ctx.notify.send({
-        kind: "blocked",
-        issue: n,
-        title: r.issue.title,
-        reason: res.outcome.notes,
-      });
+      await blockWithNote(ctx, r, res.outcome.notes);
       break;
     case "approved":
       if (pr) {
@@ -1279,13 +1307,18 @@ export async function execute(
     }
     case "resume": {
       const issue = await issueFor(ctx, action.issue, snapshot);
+      // A resumed planner session keeps the stage it began in: its `finished` line is not on the
+      // ledger yet, so the ledger still reads that stage. The note is passed again because a
+      // session resumed into a fresh one (no transcript) has no context that holds it.
+      const planner = action.role === "planner" ? plannerStageNote(ctx, issue) : null;
       const ran = await runRole(ctx, {
         issue,
         role: action.role,
         pr: action.pr,
         round: 1,
         resumeSessionId: action.sessionId,
-        notes: "",
+        notes: planner?.notes ?? "",
+        ...(planner ? { stage: planner.stage } : {}),
       });
       return ran === "skipped" ? "noop" : "stop";
     }
@@ -1308,15 +1341,17 @@ export async function execute(
       }
       // The phase-closer cites the validator's archived artifacts but cannot list them itself:
       // the archive is outside its worktree, Bash there is denied and there is no Glob tool.
-      const notes =
-        action.type === "phase_close"
-          ? artifactIndex(
-              ctx.artifactsDir,
-              readArchivedPrs(ctx.artifactsDir),
-              planAppliedAt(issue.comments),
-            )
-          : "";
-      await runRole(ctx, { issue, role, pr: null, round: 1, resumeSessionId: null, notes });
+      if (action.type === "phase_close") {
+        const notes = artifactIndex(
+          ctx.artifactsDir,
+          readArchivedPrs(ctx.artifactsDir),
+          planAppliedAt(issue.comments),
+        );
+        await runRole(ctx, { issue, role, pr: null, round: 1, resumeSessionId: null, notes });
+        return "stop";
+      }
+      const { stage, notes } = plannerStageNote(ctx, issue);
+      await runRole(ctx, { issue, role, pr: null, round: 1, resumeSessionId: null, notes, stage });
       return "stop";
     }
     case "merge_plan":

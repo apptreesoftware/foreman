@@ -305,7 +305,12 @@ Every `pollSeconds` (default 300) the daemon wakes and runs one iteration:
    building, and no other epic's drafted plan may be waiting on the owner. When it dispatches, the
    epic is assigned and set In Progress so the hour-long session is visible on the board;
    `plan_drafted` then sets the epic In Review, adds `needs-owner`, removes `agent-ready` and
-   unassigns. Labelling the epic `plan-approved` merges the plan PR and applies the plan (step 5),
+   unassigns. The planner runs in two sessions: the first commits a research file
+   (`<plans.dir>/<date>-phase-NN-research.md`) on the epic's branch and returns `researched`,
+   which changes nothing on the board, so the next tick plans the epic again; that session is told
+   it is in the draft stage and builds the plan from the research file. The stage is read from
+   the epic's ledger, so a planner stopped or blocked after the research stage restarts at the
+   draft and keeps its research, which is part of the plan PR. An epic in the draft stage returns to research only after a plan is drafted. Labelling the epic `plan-approved` merges the plan PR and applies the plan (step 5),
    clears `needs-owner` and puts the epic back In Progress. Re-adding `agent-ready` asks for a
    re-plan. Applying a plan reads `<plans.dir>/<date>-phase-NN-plan.issues.json` from the default
    branch on `origin`, so the clone never has to be pulled by hand. If the file is not there yet,
@@ -358,6 +363,7 @@ When the plan is applied, each entry becomes an issue labelled `needs-owner` and
 | (foreman) red CI, rerun budget unspent | rerun the failed jobs, `ci rerun by foreman@<host> for <sha>` (no session) |
 | (foreman) red CI, rerun spent | builder fix round; `blocked` once `limits.fixRounds` are gone |
 | phase-closer `phase_closed` | epic → In Review, `needs-owner` |
+| planner `researched` (first session) | nothing: epic stays assigned and In Progress; the next planner session is the draft stage. Returned in the draft stage or by another role it blocks |
 | planner `plan_drafted` | epic → In Review, `needs-owner`, `agent-ready` removed, unassigned; nothing else until `plan-approved`, which merges the plan PR, applies the plan (tasks `agent-ready` + Ready), clears `needs-owner` and returns the epic to In Progress |
 
 ### Labels
