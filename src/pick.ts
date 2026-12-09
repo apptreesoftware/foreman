@@ -172,6 +172,14 @@ export function prioritize(cs: Candidate[]): Candidate[] {
   );
 }
 
-export function pick(s: Snapshot, repo: RepoConfig = defaultRepoConfig()): Candidate | null {
-  return prioritize([...jobCandidates(s, repo), ...buildCandidates(s, repo)])[0] ?? null;
+export function pick(
+  s: Snapshot,
+  repo: RepoConfig = defaultRepoConfig(),
+  skip: (c: Candidate) => boolean = () => false,
+): Candidate | null {
+  return (
+    prioritize([...jobCandidates(s, repo), ...buildCandidates(s, repo)]).filter(
+      (c) => !skip(c),
+    )[0] ?? null
+  );
 }

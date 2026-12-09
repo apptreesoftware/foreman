@@ -65,6 +65,8 @@ export interface DispatchRequest {
   rebase: boolean;
   /** The issue's `effort:<level>` label; absent means `EFFORT_DEFAULT_LEVEL`. */
   effort?: EffortLevel;
+  /** The repository's endpoint, when this role needs one: named in the prompt, never checked here. */
+  endpoint?: { url: string; port: number };
 }
 
 /**
@@ -200,6 +202,9 @@ export function buildPrompt(
     `Task issue: #${req.issue} — ${req.title}.`,
     req.pr ? `Pull request: #${req.pr}.` : "Pull request: none yet.",
     `Worktree (your cwd): ${req.worktree}. Branch: ${req.branch}. Never touch ${targetBranch}.`,
+    ...(req.endpoint
+      ? [`Endpoint: ${req.endpoint.url} reaches local port ${req.endpoint.port} on this machine.`]
+      : []),
     `Spec: ${req.specPath ?? "see the issue body"}.`,
     ...req.promptLines,
   ];

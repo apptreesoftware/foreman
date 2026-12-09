@@ -29,6 +29,7 @@ import {
   scheduleDoctor,
   writeDoctorReport,
 } from "./doctor.ts";
+import { checkEndpoint, realTunnelFetch } from "./endpoint.ts";
 import type { Exec } from "./exec.ts";
 import { realExec } from "./exec.ts";
 import { appendFeed, type FeedEntry } from "./feed.ts";
@@ -56,7 +57,12 @@ import { graphqlBudget, preflight } from "./preflight.ts";
 import { PREREQUISITE_LABEL, prerequisiteBody, prerequisiteFor } from "./prerequisites.ts";
 import { PACKAGE_ROOT, writeSessionFiles } from "./prompts.ts";
 import { ledgerInterrupt } from "./release.ts";
-import { defaultRepoConfig, type RepoConfig, resolveTargetBranch } from "./repo-config.ts";
+import {
+  defaultRepoConfig,
+  type Endpoint,
+  type RepoConfig,
+  resolveTargetBranch,
+} from "./repo-config.ts";
 import {
   endReason,
   exhaustedResetAt,
@@ -105,6 +111,11 @@ export interface Ctx {
   planFiles: () => Promise<string[]>;
   /** Content of a repo-relative path on `origin/<targetBranch>`, or null when it is not there. */
   readPlanFile: (repoRelPath: string) => Promise<string | null>;
+  /**
+   * Why a session that needs the repository's endpoint cannot start now, or null when it can.
+   * Absent means nothing is checked, which is every repository that declares no endpoint.
+   */
+  checkEndpoint?: (e: Endpoint) => Promise<string | null>;
   ensureWorktree: (
     cfg: ForemanConfig,
     issue: number,
@@ -181,6 +192,8 @@ export function realCtx(
     planFiles: () =>
       listPlanFilesOnMain(realExec, cfg.repoDir, repo.plans.dir, `origin/${ctx.targetBranch}`),
     readPlanFile: (p) => readPlanFileOnMain(realExec, cfg.repoDir, p, `origin/${ctx.targetBranch}`),
+    checkEndpoint: (e) =>
+      checkEndpoint(e, { fetch: realTunnelFetch, exec: realExec, worktreesDir: cfg.workDir }),
     ensureWorktree: (c, issue, branch, exec) =>
       realEnsureWorktree(c, issue, branch, exec, undefined, repo.setup, ctx.targetBranch),
     removeWorktree: realRemoveWorktree,
@@ -564,6 +577,9 @@ async function runRole(ctx: Ctx, r: RunRole): Promise<void> {
     rebase: r.rebase === true,
     // Read per dispatch, so a label set mid-run applies from the issue's next session.
     effort: effortFor(r.issue.labels),
+    ...(ctx.repo.endpoint?.roles.some((role) => role === r.role)
+      ? { endpoint: { url: ctx.repo.endpoint.url, port: ctx.repo.endpoint.port } }
+      : {}),
   };
   const started = Date.now();
   let current: CurrentSession = {
@@ -1315,7 +1331,8 @@ export interface TickOutcome {
   /**
    * What GitHub looked like this tick, for the idle backoff to compare against the last one.
    * Absent when the tick never got as far as a snapshot — a parked daemon keeps polling at
-   * `pollSeconds` so that un-parking it is noticed promptly.
+   * `pollSeconds` so that un-parking it is noticed promptly — and, for the same reason, while
+   * roles wait on the repository's endpoint.
    */
   fingerprint?: string;
 }
@@ -1410,7 +1427,30 @@ export async function runOnce(ctx: Ctx): Promise<TickOutcome> {
   } catch (e) {
     log("warn", "decision resume failed", { error: e instanceof Error ? e.message : String(e) });
   }
-  const actions = plan(snapshot, ctx.repo);
+  let actions = plan(snapshot, ctx.repo);
+  // Checked only on a tick that would start a session needing it, so an idle board makes no
+  // request. A dry run starts nothing and so checks nothing.
+  let endpointWait: string | null = null;
+  const endpoint = ctx.repo.endpoint;
+  const needsEndpoint = (a: Action) =>
+    (a.type === "claim" || a.type === "resume") &&
+    endpoint !== undefined &&
+    endpoint.roles.some((role) => role === a.role);
+  if (endpoint && ctx.checkEndpoint && !ctx.dryRun && actions.some(needsEndpoint)) {
+    try {
+      endpointWait = await ctx.checkEndpoint(endpoint);
+    } catch (e) {
+      // Starting a session blind is the failure this exists to prevent.
+      endpointWait = `endpoint check failed: ${e instanceof Error ? e.message : String(e)}`;
+    }
+    if (endpointWait) {
+      log("info", "endpoint not reachable; holding the roles that need it", {
+        reason: endpointWait,
+        roles: endpoint.roles,
+      });
+      actions = plan(snapshot, ctx.repo, new Set(endpoint.roles));
+    }
+  }
   const names = actions.map((a) =>
     // Every non-idle Action variant carries either "issue" or "epic" — never neither — so a
     // third fallback branch is unreachable (and TS correctly types it as `never`).
@@ -1427,6 +1467,7 @@ export async function runOnce(ctx: Ctx): Promise<TickOutcome> {
       stopPresent: false,
       todayCount: today.count,
       cap: capFor(ctx),
+      endpoint: endpointWait,
     },
     { sessions, merges: readMerges(ctx.stateDir), prLookup: ctx.state?.get().prLookup },
     ctx.repo,
@@ -1479,6 +1520,9 @@ export async function runOnce(ctx: Ctx): Promise<TickOutcome> {
       betweenTicks: budget.betweenTicks,
     });
   }
+  // No fingerprint while roles wait on the endpoint: nothing on GitHub changes meanwhile, and an
+  // idle backoff would notice the endpoint's return, and clear the Waiting row, far too late.
+  if (endpointWait) return { didWork, action: worked };
   return { didWork, action: worked, fingerprint: snapshotFingerprint(snapshot) };
 }
 

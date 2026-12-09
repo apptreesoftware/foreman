@@ -3,11 +3,12 @@ import { join } from "node:path";
 import { loadConfig } from "../config.ts";
 import { Controller, Mutex } from "../control.ts";
 import { describeDoctorPage, readDoctorReport } from "../doctor.ts";
+import { clashCheck, endpointClashes, otherEndpoints } from "../endpoint.ts";
 import { realExec } from "../exec.ts";
 import { readFeed } from "../feed.ts";
 import { GitHub } from "../github.ts";
 import { fileHookLog } from "../hooks.ts";
-import { type Instance, listInstances } from "../instance.ts";
+import { type Instance, listInstances, repoDirOfInstance } from "../instance.ts";
 import { launchdInstalled } from "../launchd-status.ts";
 import { log } from "../log.ts";
 import { buildSnapshot, ensureLogin, realCtx, runForever, runOnce } from "../loop.ts";
@@ -67,6 +68,24 @@ export async function runDaemon(
     process.stderr.write(`foreman: ${repoError}\n`);
     process.exit(2);
   }
+  // Two applications behind one address or one port cannot both be reached, and each instance's
+  // sessions would find the other's. The daemon keeps running and holds only the roles that need
+  // the endpoint: exiting would loop under the service manager, and a clash one repository
+  // introduces would stop a healthy neighbour at its next restart.
+  const clashes = endpointClashes(
+    { name: instance.name, endpoint: repo.endpoint },
+    otherEndpoints(
+      instance.name,
+      listInstances().map((i) => ({ name: i.name, repoDir: repoDirOfInstance(i) })),
+      (dir) => {
+        const other = loadRepoConfigSafe(dir);
+        return other.error ? null : other.config;
+      },
+    ),
+  );
+  const heldByClash = clashCheck(clashes);
+  if (heldByClash)
+    log("warn", "endpoint clash; holding the roles that need the endpoint", { clashes });
   const once = o.once;
   const dryRun = o.dryRun;
   const hookLog = fileHookLog(STATE_DIR);
@@ -125,6 +144,7 @@ export async function runDaemon(
       instance.name,
       hookLog,
     );
+    if (heldByClash) ctx.checkEndpoint = heldByClash;
     await runOnce(ctx);
     process.exit(0);
   }
@@ -201,6 +221,7 @@ export async function runDaemon(
     instance.name,
     hookLog,
   );
+  if (heldByClash) ctx.checkEndpoint = heldByClash;
   const stopFile = join(STATE_DIR, "STOP");
   // Computed once at startup: whether the launchd agent is bootstrapped never changes for the life
   // of this process, so there is no need to re-check it on every status request.

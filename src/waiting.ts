@@ -22,6 +22,8 @@ export interface WaitingInput {
   stopPresent: boolean;
   todayCount: number;
   cap: number;
+  /** Why roles that need the repository's endpoint cannot start a session; null or absent when they can. */
+  endpoint?: string | null;
 }
 
 const ORDER = new Map(WAIT_KINDS.map((k, i) => [k, i]));
@@ -71,6 +73,8 @@ export function describeWaiting(
   repo: RepoConfig = defaultRepoConfig(),
 ): WaitItem[] {
   const out: WaitItem[] = [...liveWaits(i)];
+  if (i.endpoint)
+    out.push({ kind: "endpoint", subject: "endpoint", detail: i.endpoint, since: null });
   const byNumber = new Map(s.issues.map((x) => [x.number, x]));
   const isEpic = (n: number) => byNumber.get(n)?.labels.includes("epic") ?? false;
 

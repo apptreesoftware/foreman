@@ -434,3 +434,27 @@ describe("prerequisites in Waiting", () => {
     expect(none.filter((i) => i.subject === "#42")).toEqual([]);
   });
 });
+
+describe("endpoint in Waiting", () => {
+  const INPUT = { host: "mac-a", preflight: null, stopPresent: false, todayCount: 0, cap: 10 };
+  it("lists the reason sessions of some roles are not starting", () => {
+    const items = describeWaiting(snapshot(), {
+      ...INPUT,
+      endpoint: "tunnel offline: https://app.example.dev (timed out)",
+    });
+    expect(items.filter((i) => i.kind === "endpoint")).toEqual([
+      {
+        kind: "endpoint",
+        subject: "endpoint",
+        detail: "tunnel offline: https://app.example.dev (timed out)",
+        since: null,
+      },
+    ]);
+  });
+  it("lists nothing when the endpoint is fine or the repository has none", () => {
+    expect(describeWaiting(snapshot(), { ...INPUT, endpoint: null })).toEqual(
+      describeWaiting(snapshot(), INPUT),
+    );
+    expect(describeWaiting(snapshot(), INPUT).some((i) => i.kind === "endpoint")).toBe(false);
+  });
+});

@@ -5,6 +5,29 @@ import { defaultRepoConfig } from "./repo-config.ts";
 import { plan } from "./state.ts";
 
 describe("plan", () => {
+  it("claims the next candidate of another role when the best one's role is waiting", () => {
+    const s = snapshot({ issues: [issue({ number: 10 })] });
+    expect(plan(s).filter((a) => a.type === "claim")).toEqual([
+      { type: "claim", issue: 10, role: "builder", pr: null, round: 1 },
+    ]);
+    expect(plan(s, undefined, new Set(["builder"])).filter((a) => a.type === "claim")).toEqual([]);
+  });
+  it("does not resume a session whose role is waiting, and plans the rest of the tick", () => {
+    const claimed = issue({
+      number: 11,
+      status: "In Progress",
+      comments: [comment(fmt.claimed("mac-a", hoursAgo(1), "builder", 1))],
+    });
+    const inReview = issue({ number: 13, status: "In Review" });
+    const s = snapshot({ issues: [claimed, inReview], prs: [pr({ issue: 13 })] });
+    expect(plan(s).map((a) => a.type)).toEqual(["resume"]);
+    const waiting = plan(s, undefined, new Set(["builder"]));
+    expect(waiting.some((a) => a.type === "resume")).toBe(false);
+    // The rest of the tick is planned: the unwaiting reviewer role is still claimed.
+    expect(waiting.filter((a) => a.type === "claim")).toEqual([
+      { type: "claim", issue: 13, role: "reviewer", pr: expect.any(Number), round: 1 },
+    ]);
+  });
   it("resume wins over everything", () => {
     const busy = issue({
       number: 1,

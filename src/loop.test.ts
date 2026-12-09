@@ -2793,3 +2793,226 @@ describe("runOnce doctor", () => {
     expect(mem.get().doctor ?? null).toBeNull();
   });
 });
+
+describe("runOnce and the endpoint", () => {
+  const repoWithEndpoint = {
+    ...defaultRepoConfig(),
+    endpoint: {
+      url: "https://app.example.dev",
+      port: 3101,
+      roles: ["builder" as const, "validator" as const],
+    },
+  };
+  // Preflight needs `gh`/`claude` to answer; this stdout keeps `claude auth status` happy.
+  const okExec: Exec = async () => ({
+    code: 0,
+    stdout: '{"loggedIn":true,"authMethod":"claude.ai"}\nToken scopes: \'project\', \'repo\'\n',
+    stderr: "",
+  });
+  const ready = () => fakeGh([issue({ number: 10 })]);
+
+  it("starts no builder while the endpoint is unreachable, and says why on the board", async () => {
+    const { gh, calls } = ready();
+    const state = memState();
+    let checks = 0;
+    const out = await runOnce(
+      ctx({
+        gh,
+        exec: okExec,
+        repo: repoWithEndpoint,
+        state: state.store,
+        checkEndpoint: async () => {
+          checks++;
+          return "tunnel offline: https://app.example.dev (timed out)";
+        },
+      }),
+    );
+    expect(checks).toBe(1);
+    expect(calls.some((c) => c.startsWith("comment issue 10 claimed by"))).toBe(false);
+    expect(out.didWork).toBe(false);
+    const board = state.get().board as Board | undefined;
+    const waiting = board?.waiting ?? [];
+    expect(waiting.filter((w) => w.kind === "endpoint").map((w) => w.detail)).toEqual([
+      "tunnel offline: https://app.example.dev (timed out)",
+    ]);
+  });
+
+  it("starts the builder when the endpoint is reachable", async () => {
+    const { gh, calls } = ready();
+    await runOnce(
+      ctx({ gh, exec: okExec, repo: repoWithEndpoint, checkEndpoint: async () => null }),
+    );
+    expect(calls.some((c) => c.startsWith("comment issue 10 claimed by"))).toBe(true);
+  });
+
+  it("gives the idle backoff nothing to compare while roles wait, so the next check comes at the normal interval", async () => {
+    const waiting = await runOnce(
+      ctx({
+        gh: ready().gh,
+        exec: okExec,
+        repo: repoWithEndpoint,
+        checkEndpoint: async () => "tunnel offline: https://app.example.dev (timed out)",
+      }),
+    );
+    expect(waiting.didWork).toBe(false);
+    expect(waiting.fingerprint).toBeUndefined();
+    expect("fingerprint" in waiting).toBe(false);
+    const reachable = await runOnce(
+      ctx({
+        gh: ready().gh,
+        exec: okExec,
+        repo: repoWithEndpoint,
+        checkEndpoint: async () => null,
+      }),
+    );
+    expect(reachable.fingerprint).toEqual(expect.any(String));
+  });
+
+  it("does not check on a tick that would start no session needing it, or with no endpoint declared", async () => {
+    let checks = 0;
+    const check = async () => {
+      checks++;
+      return null;
+    };
+    await runOnce(
+      ctx({ gh: fakeGh([]).gh, exec: okExec, repo: repoWithEndpoint, checkEndpoint: check }),
+    );
+    await runOnce(ctx({ gh: ready().gh, exec: okExec, checkEndpoint: check }));
+    expect(checks).toBe(0);
+  });
+
+  it("checks nothing on a dry run, which starts no session", async () => {
+    let checks = 0;
+    await runOnce(
+      ctx({
+        gh: ready().gh,
+        exec: okExec,
+        repo: repoWithEndpoint,
+        dryRun: true,
+        checkEndpoint: async () => {
+          checks++;
+          return null;
+        },
+      }),
+    );
+    expect(checks).toBe(0);
+  });
+
+  it("holds the resume of an open builder session while the endpoint is unreachable", async () => {
+    const claimed = issue({
+      number: 11,
+      status: "In Progress",
+      comments: [comment(fmt.claimed("mac-a", hoursAgo(1), "builder", 1))],
+    });
+    // Without the hold this snapshot plans exactly one action: the resume.
+    expect(plan(snapshot({ issues: [claimed] }), repoWithEndpoint).map((a) => a.type)).toEqual([
+      "resume",
+    ]);
+    const { gh } = fakeGh([claimed]);
+    const state = memState();
+    const spawned: string[][] = [];
+    let checks = 0;
+    const out = await runOnce(
+      ctx({
+        gh,
+        exec: okExec,
+        repo: repoWithEndpoint,
+        state: state.store,
+        spawn: async (cmd, args, opts) => {
+          spawned.push([cmd, ...args]);
+          return okSpawn({ outcome: "pr_opened", pr: 5, notes: "" })(cmd, args, opts);
+        },
+        checkEndpoint: async () => {
+          checks++;
+          return "port 3101 held by pid 977 (/Users/someone/other)";
+        },
+      }),
+    );
+    expect(checks).toBe(1);
+    expect(spawned).toEqual([]);
+    expect(out.didWork).toBe(false);
+    const board = state.get().board as Board | undefined;
+    expect((board?.waiting ?? []).filter((w) => w.kind === "endpoint")).toEqual([
+      {
+        kind: "endpoint",
+        subject: "endpoint",
+        detail: "port 3101 held by pid 977 (/Users/someone/other)",
+        since: null,
+      },
+    ]);
+  });
+
+  it("tells a session of a role that needs the endpoint its URL and port, and no other role's", async () => {
+    const line = "Endpoint: https://app.example.dev reaches local port 3101 on this machine.";
+    const recording = (outcome: object) => {
+      const inputs: string[] = [];
+      const spawn: Spawner = async (cmd, args, opts) => {
+        inputs.push(opts.input);
+        return okSpawn(outcome)(cmd, args, opts);
+      };
+      return { inputs, spawn };
+    };
+    let checks = 0;
+    const check = async () => {
+      checks++;
+      return null;
+    };
+
+    const builder = recording({ outcome: "pr_opened", pr: 5, notes: "" });
+    const built = ready();
+    await runOnce(
+      ctx({
+        gh: built.gh,
+        exec: okExec,
+        repo: repoWithEndpoint,
+        spawn: builder.spawn,
+        checkEndpoint: check,
+      }),
+    );
+    expect(
+      built.calls.some(
+        (c) => c.startsWith("comment issue 10 claimed by mac-a") && c.includes("role=builder"),
+      ),
+    ).toBe(true);
+    expect(builder.inputs).toHaveLength(1);
+    expect(builder.inputs[0]).toContain(line);
+    expect(checks).toBe(1);
+
+    // The reviewer is not in the endpoint's roles: its session starts unchecked and is not told.
+    const reviewer = recording({ outcome: "approved", pr: 9, notes: "" });
+    const reviewed = fakeGh([issue({ number: 13, status: "In Review" })]);
+    reviewed.gh.listOpenPRs = async () => [pr({ issue: 13, number: 9 })];
+    await runOnce(
+      ctx({
+        gh: reviewed.gh,
+        exec: okExec,
+        repo: repoWithEndpoint,
+        spawn: reviewer.spawn,
+        checkEndpoint: check,
+      }),
+    );
+    expect(
+      reviewed.calls.some(
+        (c) => c.startsWith("comment issue 13 claimed by mac-a") && c.includes("role=reviewer"),
+      ),
+    ).toBe(true);
+    expect(reviewer.inputs).toHaveLength(1);
+    expect(reviewer.inputs[0]).not.toContain("Endpoint:");
+    expect(checks).toBe(1);
+  });
+
+  it("treats a check that throws as unreachable rather than starting blind", async () => {
+    const { gh, calls } = ready();
+    await runOnce(
+      ctx({
+        gh,
+        exec: okExec,
+        repo: repoWithEndpoint,
+        checkEndpoint: async () => {
+          throw new Error("lsof: not found");
+        },
+      }),
+    );
+    expect(calls.some((c) => c.startsWith("comment issue 10 claimed by"))).toBe(false);
+  });
+});

@@ -69,6 +69,72 @@ describe("repo config", () => {
     expect(ok.doctor).toEqual({ commands: ["acme validate config/"], replaySessions: 0 });
     expect(() => loadRepoConfig(repo('{"doctor":{"cmds":[]}}'))).toThrow(/doctor/);
   });
+  it("has no endpoint unless the repository declares one", () => {
+    expect(defaultRepoConfig().endpoint).toBeUndefined();
+  });
+  it("reads an endpoint, defaulting the roles that need it", () => {
+    const c = loadRepoConfig(
+      repo('{"endpoint": {"url": "https://app.example.dev", "port": 3101}}'),
+    );
+    expect(c.endpoint).toEqual({
+      url: "https://app.example.dev",
+      port: 3101,
+      roles: ["builder", "validator"],
+    });
+  });
+  it("reads the provider's offline marker and a role list", () => {
+    const c = loadRepoConfig(
+      repo(
+        '{"endpoint": {"url": "https://app.example.dev", "port": 3101, "roles": ["validator"], "offline": {"header": "x-tunnel-error", "value": "OFFLINE"}}}',
+      ),
+    );
+    expect(c.endpoint?.roles).toEqual(["validator"]);
+    expect(c.endpoint?.offline).toEqual({ header: "x-tunnel-error", value: "OFFLINE" });
+  });
+  it("refuses an endpoint that is not an http(s) URL, a port out of range, or an unknown role", () => {
+    for (const bad of [
+      '{"endpoint": {"url": "app.example.dev", "port": 3101}}',
+      '{"endpoint": {"url": "ftp://app.example.dev", "port": 3101}}',
+      '{"endpoint": {"url": "https://app.example.dev", "port": 0}}',
+      '{"endpoint": {"url": "https://app.example.dev", "port": 3101, "roles": ["janitor"]}}',
+      '{"endpoint": {"url": "https://app.example.dev"}}',
+    ])
+      expect(() => loadRepoConfig(repo(bad))).toThrow(/endpoint/);
+  });
+  it("refuses a role the check cannot hold, naming endpoint.roles", () => {
+    for (const role of ["planner", "phase-closer"])
+      expect(
+        () =>
+          loadRepoConfig(
+            repo(
+              `{"endpoint": {"url": "https://app.example.dev", "port": 3101, "roles": ["${role}"]}}`,
+            ),
+          ),
+        role,
+      ).toThrow(/endpoint\.roles/);
+    const c = loadRepoConfig(
+      repo(
+        '{"endpoint": {"url": "https://app.example.dev", "port": 3101, "roles": ["builder", "reviewer", "validator"]}}',
+      ),
+    );
+    expect(c.endpoint?.roles).toEqual(["builder", "reviewer", "validator"]);
+  });
+  it("refuses a URL that carries credentials, without repeating them", () => {
+    for (const url of [
+      "https://deploy:hunter2secret@app.example.dev",
+      "https://deploy@app.example.dev",
+    ]) {
+      let message = "";
+      try {
+        loadRepoConfig(repo(`{"endpoint": {"url": "${url}", "port": 3101}}`));
+      } catch (e) {
+        message = e instanceof Error ? e.message : String(e);
+      }
+      expect(message, url).toMatch(/endpoint\.url: must not contain credentials/);
+      expect(message).not.toContain("hunter2secret");
+      expect(message).not.toContain("deploy");
+    }
+  });
 });
 
 describe("targetBranch", () => {

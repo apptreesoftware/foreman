@@ -123,6 +123,21 @@ describe("buildArgs / buildPrompt", () => {
     expect(p).toContain("Never touch v2.");
     expect(p).not.toContain("Never touch main");
   });
+  it("names the endpoint beside the worktree when the role needs one", () => {
+    const withEndpoint = buildPrompt(
+      { ...req, endpoint: { url: "https://app.example.dev", port: 3101 } },
+      cfg,
+      CHECKS,
+    );
+    expect(withEndpoint).toContain(
+      "Endpoint: https://app.example.dev reaches local port 3101 on this machine.",
+    );
+    const lines = withEndpoint.split("\n");
+    expect(lines.findIndex((l) => l.startsWith("Endpoint:"))).toBe(
+      lines.findIndex((l) => l.startsWith("Worktree (your cwd):")) + 1,
+    );
+    expect(buildPrompt(req, cfg, CHECKS)).not.toContain("Endpoint:");
+  });
   it("switches to --resume on resume", () => {
     const a = buildArgs({ ...req, resume: true }, cfg).join(" ");
     expect(a).toContain("--resume 33333333-3333-3333-3333-333333333333");

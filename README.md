@@ -484,6 +484,7 @@ Every key is optional; the file may be `{}`. These are the defaults:
 | `targetBranch` | absent: the GitHub default branch | The branch the foreman builds into. Worktrees start from it, PRs target it, and PRs aimed anywhere else are ignored. See [Building on a branch other than the default](#building-on-a-branch-other-than-the-default). |
 | `doctor.commands` | `[]` | Commands the roles are expected to run, tested by `foreman doctor` against the composed permissions. `checks` are always tested. |
 | `doctor.replaySessions` | 20 | How many recent sessions' transcripts the doctor mines for commands that were denied; 0 disables it. |
+| `endpoint` | none | `{ "url", "port", "roles", "offline" }`: the public URL and local port this repository's sessions need. See [Endpoint](#endpoint). |
 
 A strict schema: an unknown key is an error, not a warning. The daemon refuses to start on a bad
 file and names it on stderr (`foreman: /path/.foreman/config.json: <what is wrong>`, exit 2, so it
@@ -496,6 +497,27 @@ A repository with no application to install or run, for instance a docs reposito
 ```json
 { "setup": null, "checks": ["true"], "validator": { "skipLabels": ["area:docs"] } }
 ```
+
+### Endpoint
+
+When sessions start an application that something outside this machine must reach, declare where:
+
+```json
+"endpoint": {
+  "url": "https://app.example.dev",
+  "port": 3101,
+  "roles": ["builder", "validator"],
+  "offline": { "header": "x-tunnel-error", "value": "OFFLINE" }
+}
+```
+
+Before a session of a role in `roles` (default: builder and validator; `reviewer` may be listed too, the planner and phase-closer may not), the foreman makes one GET to `url` and looks at who listens on `port`. The session starts when the tunnel answers at all (a bad gateway is fine: the session starts the application itself) and the port is free or held by a process started from one of this instance's worktrees. Otherwise no session of those roles starts; the status page shows the reason under Waiting and the next tick checks again. Sessions of other roles start as usual. The session's prompt names the URL and port.
+
+`offline` is how your tunnel provider answers for an address with no tunnel behind it: a response header and its value. Without it only a connection that never answers counts as offline, because an offline address and an application's own 404 otherwise look the same.
+
+The foreman only looks. It never starts, stops or repoints a tunnel, and never stops a process: a leftover listener is the `after-session` hook's job.
+
+Two instances on one machine may not declare the same host in `url` (whatever the path or scheme) or the same `port`. While they do, every instance that declares it starts no session of the roles that need it and shows the clash under Waiting, until one of the two configs is changed and the daemons are restarted.
 
 ### `rules.md`
 
