@@ -745,7 +745,7 @@
   }
 
   // ---- Waiting on: what the foreman resolves by itself, grouped by kind ----
-  const WAIT_GROUPS = [["ci", "CI"], ["review_cycle", "Review cycle"], ["dependency", "Dependencies"], ["other_host", "Another Mac"], ["phase_gate", "Phase gate"], ["human", "Fix on GitHub"]];
+  const WAIT_GROUPS = [["endpoint", "Endpoint"], ["ci", "CI"], ["review_cycle", "Review cycle"], ["dependency", "Dependencies"], ["other_host", "Another Mac"], ["phase_gate", "Phase gate"], ["human", "Fix on GitHub"]];
   function renderWaiting(r) {
     const rows = r.attention?.waitRows ?? [];
     const issues = new Map((r.board?.issues ?? []).map((i) => [i.issue, i]));

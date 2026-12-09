@@ -16,6 +16,7 @@ export const WAIT_KINDS = [
   "stop",
   "preflight",
   "cap",
+  "endpoint",
   "paused",
   "human",
   "ci",
