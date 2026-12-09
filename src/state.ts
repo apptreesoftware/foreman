@@ -10,10 +10,18 @@ export function roleFor(kind: Kind): Role {
   return kind === "review" ? "reviewer" : kind === "validate" ? "validator" : "builder";
 }
 
-/** Order matters: the loop executes in order and stops after the first action that starts a session. */
-export function plan(s: Snapshot, repo: RepoConfig = defaultRepoConfig()): Action[] {
+/**
+ * Order matters: the loop executes in order and stops after the first action that starts a
+ * session. `waiting` names roles that cannot start a session this tick (their endpoint is not
+ * reachable): nothing is claimed or resumed for them, and everything else is planned as usual.
+ */
+export function plan(
+  s: Snapshot,
+  repo: RepoConfig = defaultRepoConfig(),
+  waiting: ReadonlySet<Role> = new Set(),
+): Action[] {
   const resume = resumeAction(s);
-  if (resume) return [resume];
+  if (resume && !waiting.has(resume.role)) return [resume];
   const out: Action[] = [
     ...mergeActions(s),
     // Before the pick: a rerun that turns the checks green makes the next tick's merge possible
@@ -26,7 +34,7 @@ export function plan(s: Snapshot, repo: RepoConfig = defaultRepoConfig()): Actio
     // after it would otherwise end the tick for the length of a review or a build.
     ...applyPlanActions(s),
   ];
-  const c = pick(s, repo);
+  const c = pick(s, repo, (x) => waiting.has(roleFor(x.kind)));
   if (c)
     out.push({
       type: "claim",
