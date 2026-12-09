@@ -4,7 +4,13 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
-import { acquireDaemonLock, LOCK_FILENAME } from "./daemon-lock.ts";
+import {
+  acquireDaemonLock,
+  isForemanDaemon,
+  isForemanDaemonCommand,
+  LOCK_FILENAME,
+  lockRefusal,
+} from "./daemon-lock.ts";
 
 const dir = () => mkdtempSync(join(tmpdir(), "lock-"));
 
@@ -32,6 +38,51 @@ describe("acquireDaemonLock", () => {
       expect(readFileSync(join(d, LOCK_FILENAME), "utf8").trim()).toBe("100");
     }
   });
+  it("takes over a lock naming a live pid that is not a foreman daemon (a reused pid)", () => {
+    const d = dir();
+    writeFileSync(join(d, LOCK_FILENAME), "200\n");
+    const asked: number[] = [];
+    const r = acquireDaemonLock(
+      d,
+      100,
+      () => true,
+      (pid) => {
+        asked.push(pid);
+        return false;
+      },
+    );
+    expect(r.ok).toBe(true);
+    expect(asked).toEqual([200]);
+    expect(readFileSync(join(d, LOCK_FILENAME), "utf8").trim()).toBe("100");
+  });
+  it("refuses while a live foreman daemon holds it", () => {
+    const d = dir();
+    writeFileSync(join(d, LOCK_FILENAME), "200\n");
+    expect(
+      acquireDaemonLock(
+        d,
+        100,
+        () => true,
+        () => true,
+      ),
+    ).toEqual({ ok: false, holder: 200 });
+  });
+  it("does not ask whether a dead holder is a daemon", () => {
+    const d = dir();
+    writeFileSync(join(d, LOCK_FILENAME), "200\n");
+    let asked = 0;
+    const r = acquireDaemonLock(
+      d,
+      100,
+      () => false,
+      () => {
+        asked++;
+        return true;
+      },
+    );
+    expect(r.ok).toBe(true);
+    expect(asked).toBe(0);
+  });
   it("treats its own pid in the file as its own lock", () => {
     const d = dir();
     writeFileSync(join(d, LOCK_FILENAME), "100\n");
@@ -43,6 +94,49 @@ describe("acquireDaemonLock", () => {
     writeFileSync(join(d, LOCK_FILENAME), "300\n");
     if (r.ok) r.release();
     expect(readFileSync(join(d, LOCK_FILENAME), "utf8").trim()).toBe("300");
+  });
+});
+
+describe("isForemanDaemonCommand", () => {
+  it("is true for a foreman daemon's command line, from launchd, start or a clone", () => {
+    expect(
+      isForemanDaemonCommand(
+        "/opt/homebrew/bin/node /usr/local/lib/node_modules/@apptreesoftware/foreman/dist/cli/main.js -p widgets run",
+      ),
+    ).toBe(true);
+    expect(isForemanDaemonCommand("node /Users/me/foreman/src/cli/main.ts -p widgets run")).toBe(
+      true,
+    );
+  });
+  it("is false for any other process that now has the pid", () => {
+    expect(isForemanDaemonCommand("/Applications/Safari.app/Contents/MacOS/Safari")).toBe(false);
+    expect(isForemanDaemonCommand("node /usr/local/bin/foreman -p widgets status")).toBe(false);
+    expect(isForemanDaemonCommand("")).toBe(false);
+  });
+});
+
+describe("isForemanDaemon", () => {
+  it("reads a live process's command line, and calls a gone pid not a daemon", async () => {
+    const other = spawn("sleep", ["30"]);
+    const daemon = spawn(process.execPath, ["-e", "setTimeout(() => {}, 30000)", "foreman", "run"]);
+    try {
+      await new Promise((r) => setTimeout(r, 200));
+      expect(isForemanDaemon(other.pid as number)).toBe(false);
+      expect(isForemanDaemon(daemon.pid as number)).toBe(true);
+      // Above macOS's pid range; on a host where it is alive, it is still not a foreman daemon.
+      expect(isForemanDaemon(999999)).toBe(false);
+    } finally {
+      other.kill("SIGKILL");
+      daemon.kill("SIGKILL");
+    }
+  });
+});
+
+describe("lockRefusal", () => {
+  it("names the holder and the lock file, and how to clear a lock a non-daemon holds", () => {
+    expect(lockRefusal("widgets", 4242, "/h/.foreman/widgets/daemon.lock")).toBe(
+      "foreman: instance widgets is already served by pid 4242 (/h/.foreman/widgets/daemon.lock); stop it, or delete the lock file if pid 4242 is not a foreman daemon",
+    );
   });
 });
 

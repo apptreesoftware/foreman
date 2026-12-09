@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync, linkSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -30,6 +31,39 @@ function tryLink(temp: string, path: string): boolean {
     if ((e as NodeJS.ErrnoException).code === "EEXIST") return false;
     throw e;
   }
+}
+
+/** True when a `ps -o command=` line is a foreman daemon: `foreman … run`, from any install. */
+export function isForemanDaemonCommand(command: string): boolean {
+  return command.includes("foreman") && /\srun(\s|$)/.test(command);
+}
+
+/**
+ * Whether the live process `pid` is a foreman daemon, by its command line. A pid is reused once
+ * its process exits, so a stale lock can name an unrelated process that must not keep the
+ * instance down. When `ps` cannot say (timeout, no `ps`), it counts as a daemon: refusing costs
+ * one launchd retry, while a wrong takeover is two daemons on one instance.
+ */
+export function isForemanDaemon(pid: number): boolean {
+  try {
+    const out = execFileSync("ps", ["-o", "command=", "-p", String(pid)], {
+      encoding: "utf8",
+      timeout: 2000,
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    return isForemanDaemonCommand(out.trim());
+  } catch (e) {
+    // `ps -p` exits 1 with nothing printed when the process has gone since it was seen alive.
+    const err = e as { status?: number | null; stdout?: string };
+    return !(err.status === 1 && !err.stdout?.trim());
+  }
+}
+
+/** The line `foreman run` exits with when another daemon holds the instance. */
+export function lockRefusal(instance: string, holder: number | null, lockPath: string): string {
+  if (holder === null)
+    return `foreman: instance ${instance} is being taken by another process (${lockPath}); try again, or delete the lock file if no foreman daemon serves it`;
+  return `foreman: instance ${instance} is already served by pid ${holder} (${lockPath}); stop it, or delete the lock file if pid ${holder} is not a foreman daemon`;
 }
 
 function sleepMs(ms: number): void {
@@ -74,12 +108,14 @@ function takeOver(path: string, temp: string, seen: number | null): boolean {
  * and two processes can never both create it. A lock whose holder is gone, or that holds no pid,
  * is taken over: a daemon killed outright leaves its file behind, and that must not keep the
  * instance down. Two daemons on one instance each resume the other's open claims, which started
- * two builders in one worktree on 2026-12-01.
+ * two builders in one worktree on 2026-12-01. `isDaemon` is asked only about a live holder; a
+ * live holder it rejects (a reused pid) is stale too. Absent, every live holder holds the lock.
  */
 export function acquireDaemonLock(
   dir: string,
   pid: number,
   pidAlive: (pid: number) => boolean,
+  isDaemon: (pid: number) => boolean = () => true,
 ): LockResult {
   const path = join(dir, LOCK_FILENAME);
   const temp = join(dir, `${LOCK_FILENAME}.${pid}.${randomBytes(6).toString("hex")}`);
@@ -99,7 +135,7 @@ export function acquireDaemonLock(
     if (tryLink(temp, path)) return held;
     const seen = holderOf(path);
     if (seen === pid) return held;
-    if (seen !== null && pidAlive(seen)) return { ok: false, holder: seen };
+    if (seen !== null && pidAlive(seen) && isDaemon(seen)) return { ok: false, holder: seen };
     if (takeOver(path, temp, seen)) return held;
     return { ok: false, holder: holderOf(path) };
   } finally {

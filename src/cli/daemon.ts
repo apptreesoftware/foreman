@@ -2,7 +2,7 @@ import { existsSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { loadConfig } from "../config.ts";
 import { Controller, Mutex } from "../control.ts";
-import { acquireDaemonLock } from "../daemon-lock.ts";
+import { acquireDaemonLock, isForemanDaemon, LOCK_FILENAME, lockRefusal } from "../daemon-lock.ts";
 import { describeDoctorPage, readDoctorReport } from "../doctor.ts";
 import { clashCheck, endpointClashes, otherEndpoints } from "../endpoint.ts";
 import { realExec } from "../exec.ts";
@@ -92,10 +92,12 @@ export async function runDaemon(
   const dryRun = o.dryRun;
   // One daemon per instance. Two each resume the other's open claims and start a second builder
   // in the same worktree (issue #22: launchd's daemon and one from `foreman start` on 2026-12-01).
-  const daemonLock = once && dryRun ? null : acquireDaemonLock(STATE_DIR, process.pid, pidAlive);
+  // A live pid that is not a foreman daemon is a reused pid, and its lock is stale.
+  const daemonLock =
+    once && dryRun ? null : acquireDaemonLock(STATE_DIR, process.pid, pidAlive, isForemanDaemon);
   if (daemonLock && !daemonLock.ok) {
     process.stderr.write(
-      `foreman: instance ${instance.name} is already served by pid ${daemonLock.holder ?? "unknown"}; stop it first\n`,
+      `${lockRefusal(instance.name, daemonLock.holder, join(STATE_DIR, LOCK_FILENAME))}\n`,
     );
     process.exit(2);
   }
