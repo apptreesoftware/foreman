@@ -116,6 +116,25 @@ describe("role prompts", () => {
     ])
       expect(planner, s).toContain(s);
   });
+  it("planner covers both stages in its opening and carries an earlier draft into the draft", () => {
+    const planner = readFileSync(join(dir, "planner.md"), "utf8");
+    for (const s of [
+      "in two sessions",
+      "the notes name the stage",
+      "## Earlier draft",
+      "records the closed PR's number and URL",
+      "start from `gh pr diff <n>`",
+      "instead of drafting from scratch",
+      "no research file is on the branch",
+      "do the research stage's reading now",
+      "write and commit the research file, then draft in the same session",
+      "never return `researched` in the draft stage",
+      "by the glob the notes give",
+    ])
+      expect(planner, s).toContain(s);
+    expect(planner).not.toContain("Draft the plan; do not start work");
+    expect(planner).not.toContain("named in the notes");
+  });
   it("builder writes decisions in the layout the foreman and decisions page parse", () => {
     const builder = readFileSync(join(dir, "builder.md"), "utf8");
     for (const s of [

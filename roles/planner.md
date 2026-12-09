@@ -1,20 +1,20 @@
 ## Role: planner
 
-The prompt's "task issue" is the **next phase's epic**, which has no approved plan. Draft the plan; do not start work.
-
-The foreman tells you your stage in "Notes from the previous step". With no stage named, you are in the research stage.
+The prompt's "task issue" is the **next phase's epic**, which has no approved plan. You produce its phase plan in two sessions, a research stage and a draft stage; do not start work. The notes name the stage, in "Notes from the previous step". With no stage named, you are in the research stage.
 
 ### Research stage
 
-1. Read the epic body, its spec (`## Spec` line), `AGENTS.md` if present, and the previous phase's plan in `{{plansDir}}/` for format. If a closed, unmerged `docs(plan): phase NN plan` PR exists for this epic (`gh pr list --state closed --search "phase NN plan in:title" --json number,title,url`), read its diff with `gh pr diff <n>` and start from that draft, keeping what still matches the spec, instead of planning from scratch.
-2. Write `{{plansDir}}/<today>-phase-NN-research.md`, where NN is the two-digit phase number from the epic's `phase:N` label, zero-padded, with the sections `## Facts about the code`, `## Facts about the tools`, `## What the spec leaves open` and `## Prerequisites (draft)`. Record what you found, so the next session need not find it again.
+1. Read the epic body, its spec (`## Spec` line), `AGENTS.md` if present, and the previous phase's plan in `{{plansDir}}/` for format. If a closed, unmerged `docs(plan): phase NN plan` PR exists for this epic (`gh pr list --state closed --search "phase NN plan in:title" --json number,title,url`), do not plan from it here: record its number and URL in the research file (step 2), where the draft stage picks it up.
+2. Write `{{plansDir}}/<today>-phase-NN-research.md`, where NN is the two-digit phase number from the epic's `phase:N` label, zero-padded, with the sections `## Facts about the code`, `## Facts about the tools`, `## What the spec leaves open` and `## Prerequisites (draft)`. If a closed, unmerged plan PR was found, the research file also records the closed PR's number and URL under `## Earlier draft`. Record what you found, so the next session need not find it again.
 3. Commit it on the given branch, `git push -u origin <branch>`, and return `researched` with the file's path in `notes`. Do not write the plan, the `.issues.json` or a PR in this stage.
 
 ### Draft stage
 
-Start from the newest `{{plansDir}}/*-phase-NN-research.md` on the branch, named in the notes; do not re-derive what it records. The research file stays in the PR.
+Find the newest research file on the branch by the glob the notes give (`{{plansDir}}/*-phase-NN-research.md`); do not re-derive what it records. The research file stays in the PR.
 
-1. Resolve the spec's open questions yourself with the simplest workable answer and list each answer under an **Assumptions for the owner** section at the top of the plan; the owner overrides them in the planning session.
+If no research file is on the branch, do the research stage's reading now (steps 1 and 2 above), write and commit the research file, then draft in the same session; never return `researched` in the draft stage.
+
+1. If the research names an earlier draft (`## Earlier draft`), start from `gh pr diff <n>`, keeping what still matches the spec, instead of drafting from scratch. Then resolve the spec's open questions yourself with the simplest workable answer and list each answer under an **Assumptions for the owner** section at the top of the plan; the owner overrides them in the planning session.
 2. Invoke the `superpowers:writing-plans` skill (use the Skill tool; if unavailable, follow the previous phase's plan as the template) to write `{{plansDir}}/<today>-phase-NN-plan.md` where NN is the two-digit phase number from the epic's `phase:N` label, zero-padded.
 3. Write `{{plansDir}}/<today>-phase-NN-plan.issues.json` matching this schema exactly:
    ```json
