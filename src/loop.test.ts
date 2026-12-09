@@ -861,6 +861,59 @@ describe("execute", () => {
         "draft",
       ]);
     });
+    describe("a resumed planner session", () => {
+      const sid = "55555555-5555-4555-8555-555555555555";
+      const resumeAction = {
+        type: "resume",
+        issue: 200,
+        role: "planner",
+        sessionId: sid,
+        pr: null,
+      } as const;
+      const at = "2026-09-03T12:00:00Z";
+      const started = {
+        author: "x",
+        body: `session ${sid} on mac-a role=planner attempt=1`,
+        createdAt: at,
+      };
+      it("is told the draft stage when the ledger shows research done", async () => {
+        const prior = "66666666-6666-4666-8666-666666666666";
+        const { gh } = ledgerGh([
+          { author: "x", body: `session ${prior} on mac-a role=planner attempt=1`, createdAt: at },
+          {
+            author: "x",
+            body: `session ${prior} finished on mac-a: outcome=researched turns=3 cost=$0.10 duration=1m`,
+            createdAt: "2026-09-03T12:05:00Z",
+          },
+          { ...started, createdAt: "2026-09-03T12:10:00Z" },
+        ]);
+        const prompts: string[] = [];
+        await execute(
+          resumeAction,
+          ctx({
+            gh,
+            transcriptExists: () => false,
+            spawn: spawnAs({ outcome: "plan_drafted", pr: 7, notes: "" }, prompts),
+          }),
+        );
+        expect(prompts[0]).toContain("Stage: draft.");
+        expect(prompts[0]).not.toContain("Stage: research.");
+      });
+      it("is told the research stage when the ledger shows no research yet", async () => {
+        const { gh } = ledgerGh([started]);
+        const prompts: string[] = [];
+        await execute(
+          resumeAction,
+          ctx({
+            gh,
+            transcriptExists: () => false,
+            spawn: spawnAs({ outcome: "researched", pr: null, notes: "f" }, prompts),
+          }),
+        );
+        expect(prompts[0]).toContain("Stage: research.");
+        expect(prompts[0]).not.toContain("Stage: draft.");
+      });
+    });
     it("researched in the draft stage blocks the epic", async () => {
       const { gh, calls } = ledgerGh();
       const prompts: string[] = [];

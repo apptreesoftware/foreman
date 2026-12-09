@@ -1283,15 +1283,17 @@ export async function execute(
     case "resume": {
       const issue = await issueFor(ctx, action.issue, snapshot);
       // A resumed planner session keeps the stage it began in: its `finished` line is not on the
-      // ledger yet, so the ledger still reads that stage. Its context already holds the note.
+      // ledger yet, so the ledger still reads that stage. The note is passed again because a
+      // session resumed into a fresh one (no transcript) has no context that holds it.
+      const planner = action.role === "planner" ? plannerStageNote(ctx, issue) : null;
       await runRole(ctx, {
         issue,
         role: action.role,
         pr: action.pr,
         round: 1,
         resumeSessionId: action.sessionId,
-        notes: "",
-        ...(action.role === "planner" ? { stage: plannerStageNote(ctx, issue).stage } : {}),
+        notes: planner?.notes ?? "",
+        ...(planner ? { stage: planner.stage } : {}),
       });
       return "stop";
     }
