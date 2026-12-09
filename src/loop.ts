@@ -577,7 +577,7 @@ async function runRole(ctx: Ctx, r: RunRole): Promise<void> {
     rebase: r.rebase === true,
     // Read per dispatch, so a label set mid-run applies from the issue's next session.
     effort: effortFor(r.issue.labels),
-    ...(ctx.repo.endpoint?.roles.includes(r.role)
+    ...(ctx.repo.endpoint?.roles.some((role) => role === r.role)
       ? { endpoint: { url: ctx.repo.endpoint.url, port: ctx.repo.endpoint.port } }
       : {}),
   };
@@ -1434,7 +1434,7 @@ export async function runOnce(ctx: Ctx): Promise<TickOutcome> {
   const needsEndpoint = (a: Action) =>
     (a.type === "claim" || a.type === "resume") &&
     endpoint !== undefined &&
-    endpoint.roles.includes(a.role);
+    endpoint.roles.some((role) => role === a.role);
   if (endpoint && ctx.checkEndpoint && !ctx.dryRun && actions.some(needsEndpoint)) {
     try {
       endpointWait = await ctx.checkEndpoint(endpoint);

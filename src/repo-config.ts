@@ -40,6 +40,16 @@ const DoctorSchema = z
   })
   .strict();
 
+/** False for `https://user:pass@host`; a string that is no URL is another check's to refuse. */
+function hasNoCredentials(u: string): boolean {
+  try {
+    const parsed = new URL(u);
+    return parsed.username === "" && parsed.password === "";
+  } catch {
+    return true;
+  }
+}
+
 /**
  * The public URL and local port a repository's sessions need to reach the application they
  * start: a tunnel address and the port it forwards to. The foreman only checks them; it never
@@ -50,11 +60,17 @@ const EndpointSchema = z
     url: z
       .string()
       .url()
-      .refine((u) => /^https?:\/\//i.test(u), "must be an http or https URL"),
+      .refine((u) => /^https?:\/\//i.test(u), "must be an http or https URL")
+      // The reason that names the URL goes to the log, the status page and session prompts.
+      .refine(hasNoCredentials, "must not contain credentials"),
     port: z.number().int().min(1).max(65535),
-    /** The roles that need the endpoint; a session of any other role starts regardless. */
+    /**
+     * The roles that need the endpoint; a session of any other role starts regardless. Only roles
+     * whose sessions start through a claim can be held, so the planner and the phase-closer are
+     * not accepted: listing them would promise a hold that does not happen.
+     */
     roles: z
-      .array(z.enum(["builder", "reviewer", "validator", "phase-closer", "planner"]))
+      .array(z.enum(["builder", "reviewer", "validator"]))
       .min(1)
       .default(["builder", "validator"]),
     /**

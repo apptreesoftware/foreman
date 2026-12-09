@@ -101,6 +101,40 @@ describe("repo config", () => {
     ])
       expect(() => loadRepoConfig(repo(bad))).toThrow(/endpoint/);
   });
+  it("refuses a role the check cannot hold, naming endpoint.roles", () => {
+    for (const role of ["planner", "phase-closer"])
+      expect(
+        () =>
+          loadRepoConfig(
+            repo(
+              `{"endpoint": {"url": "https://app.example.dev", "port": 3101, "roles": ["${role}"]}}`,
+            ),
+          ),
+        role,
+      ).toThrow(/endpoint\.roles/);
+    const c = loadRepoConfig(
+      repo(
+        '{"endpoint": {"url": "https://app.example.dev", "port": 3101, "roles": ["builder", "reviewer", "validator"]}}',
+      ),
+    );
+    expect(c.endpoint?.roles).toEqual(["builder", "reviewer", "validator"]);
+  });
+  it("refuses a URL that carries credentials, without repeating them", () => {
+    for (const url of [
+      "https://deploy:hunter2secret@app.example.dev",
+      "https://deploy@app.example.dev",
+    ]) {
+      let message = "";
+      try {
+        loadRepoConfig(repo(`{"endpoint": {"url": "${url}", "port": 3101}}`));
+      } catch (e) {
+        message = e instanceof Error ? e.message : String(e);
+      }
+      expect(message, url).toMatch(/endpoint\.url: must not contain credentials/);
+      expect(message).not.toContain("hunter2secret");
+      expect(message).not.toContain("deploy");
+    }
+  });
 });
 
 describe("targetBranch", () => {
