@@ -40,6 +40,36 @@ const DoctorSchema = z
   })
   .strict();
 
+/**
+ * The public URL and local port a repository's sessions need to reach the application they
+ * start: a tunnel address and the port it forwards to. The foreman only checks them; it never
+ * starts, stops or repoints a tunnel.
+ */
+const EndpointSchema = z
+  .object({
+    url: z
+      .string()
+      .url()
+      .refine((u) => /^https?:\/\//i.test(u), "must be an http or https URL"),
+    port: z.number().int().min(1).max(65535),
+    /** The roles that need the endpoint; a session of any other role starts regardless. */
+    roles: z
+      .array(z.enum(["builder", "reviewer", "validator", "phase-closer", "planner"]))
+      .min(1)
+      .default(["builder", "validator"]),
+    /**
+     * How the tunnel provider says "this address has no tunnel behind it": a response header and
+     * its value. Without it only a failed connection counts as offline, because an offline
+     * address and an application's own 404 are otherwise the same answer.
+     */
+    offline: z
+      .object({ header: z.string().min(1), value: z.string().min(1) })
+      .strict()
+      .optional(),
+  })
+  .strict();
+export type Endpoint = z.infer<typeof EndpointSchema>;
+
 export const RepoConfigSchema = z
   .object({
     /** Run once when a worktree is created; null skips it. */
@@ -66,6 +96,8 @@ export const RepoConfigSchema = z
      * anywhere else are ignored. Absent means the repository's GitHub default branch.
      */
     targetBranch: BranchNameSchema.optional(),
+    /** Absent means the repository's sessions need no endpoint and nothing is checked. */
+    endpoint: EndpointSchema.optional(),
   })
   .strict();
 export type RepoConfig = z.infer<typeof RepoConfigSchema>;

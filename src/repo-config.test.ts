@@ -69,6 +69,38 @@ describe("repo config", () => {
     expect(ok.doctor).toEqual({ commands: ["acme validate config/"], replaySessions: 0 });
     expect(() => loadRepoConfig(repo('{"doctor":{"cmds":[]}}'))).toThrow(/doctor/);
   });
+  it("has no endpoint unless the repository declares one", () => {
+    expect(defaultRepoConfig().endpoint).toBeUndefined();
+  });
+  it("reads an endpoint, defaulting the roles that need it", () => {
+    const c = loadRepoConfig(
+      repo('{"endpoint": {"url": "https://app.example.dev", "port": 3101}}'),
+    );
+    expect(c.endpoint).toEqual({
+      url: "https://app.example.dev",
+      port: 3101,
+      roles: ["builder", "validator"],
+    });
+  });
+  it("reads the provider's offline marker and a role list", () => {
+    const c = loadRepoConfig(
+      repo(
+        '{"endpoint": {"url": "https://app.example.dev", "port": 3101, "roles": ["validator"], "offline": {"header": "x-tunnel-error", "value": "OFFLINE"}}}',
+      ),
+    );
+    expect(c.endpoint?.roles).toEqual(["validator"]);
+    expect(c.endpoint?.offline).toEqual({ header: "x-tunnel-error", value: "OFFLINE" });
+  });
+  it("refuses an endpoint that is not an http(s) URL, a port out of range, or an unknown role", () => {
+    for (const bad of [
+      '{"endpoint": {"url": "app.example.dev", "port": 3101}}',
+      '{"endpoint": {"url": "ftp://app.example.dev", "port": 3101}}',
+      '{"endpoint": {"url": "https://app.example.dev", "port": 0}}',
+      '{"endpoint": {"url": "https://app.example.dev", "port": 3101, "roles": ["janitor"]}}',
+      '{"endpoint": {"url": "https://app.example.dev"}}',
+    ])
+      expect(() => loadRepoConfig(repo(bad))).toThrow(/endpoint/);
+  });
 });
 
 describe("targetBranch", () => {
