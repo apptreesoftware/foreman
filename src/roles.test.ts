@@ -24,7 +24,7 @@ describe("role prompts", () => {
       reviewer: ["approved", "changes_requested"],
       validator: ["passed", "failed"],
       "phase-closer": ["phase_closed"],
-      planner: ["plan_drafted"],
+      planner: ["plan_drafted", "researched"],
     };
     for (const r of roles) {
       const text = read(r);
@@ -103,6 +103,18 @@ describe("role prompts", () => {
     const planner = readFileSync(join(dir, "planner.md"), "utf8");
     expect(planner).toContain("Parent epic: #<epic>");
     expect(planner).toContain(".issues.json");
+  });
+  it("planner runs in two stages and keeps its draft-stage contract", () => {
+    const planner = readFileSync(join(dir, "planner.md"), "utf8");
+    for (const s of [
+      "Research stage",
+      "Draft stage",
+      "researched",
+      "-phase-NN-research.md",
+      "plan_drafted",
+      '"prerequisites"',
+    ])
+      expect(planner, s).toContain(s);
   });
   it("builder writes decisions in the layout the foreman and decisions page parse", () => {
     const builder = readFileSync(join(dir, "builder.md"), "utf8");
