@@ -4,6 +4,7 @@ import {
   type EndpointDeps,
   endpointClashes,
   isInside,
+  otherEndpoints,
   parseCwd,
   parseListenerPids,
   type TunnelAnswer,
@@ -156,5 +157,30 @@ describe("checkEndpoint", () => {
       "tunnel offline: https://app.example.dev (timed out)",
     );
     expect(ran).toEqual(["GET https://app.example.dev 5000"]);
+  });
+});
+
+describe("otherEndpoints", () => {
+  it("reads each other instance's repository config, skipping this one and any it cannot read", () => {
+    const configs: Record<string, { endpoint?: { url: string; port: number } } | null> = {
+      "/clones/b": { endpoint: { url: "https://b.example.dev", port: 3102 } },
+      "/clones/c": {},
+      "/clones/d": null,
+    };
+    const got = otherEndpoints(
+      "a",
+      [
+        { name: "a", repoDir: "/clones/a" },
+        { name: "b", repoDir: "/clones/b" },
+        { name: "c", repoDir: "/clones/c" },
+        { name: "d", repoDir: "/clones/d" },
+        { name: "e", repoDir: null },
+      ],
+      (dir) => configs[dir] ?? null,
+    );
+    expect(got).toEqual([
+      { name: "b", endpoint: { url: "https://b.example.dev", port: 3102 } },
+      { name: "c", endpoint: undefined },
+    ]);
   });
 });

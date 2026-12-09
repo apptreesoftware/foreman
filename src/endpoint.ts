@@ -127,3 +127,22 @@ export async function realTunnelFetch(url: string, timeoutMs: number): Promise<T
     return { kind: "error", message: e instanceof Error ? e.message : String(e) };
   }
 }
+
+/**
+ * The endpoints the other instances on this machine declare. `readConfig` returns a
+ * repository's config, or null when it cannot be read: an unreadable neighbour is that
+ * instance's problem to report, and must not stop this one starting.
+ */
+export function otherEndpoints(
+  self: string,
+  instances: Array<{ name: string; repoDir: string | null }>,
+  readConfig: (repoDir: string) => { endpoint?: Pick<Endpoint, "url" | "port"> } | null,
+): InstanceEndpoint[] {
+  const out: InstanceEndpoint[] = [];
+  for (const i of instances) {
+    if (i.name === self || i.repoDir === null) continue;
+    const cfg = readConfig(i.repoDir);
+    if (cfg) out.push({ name: i.name, endpoint: cfg.endpoint });
+  }
+  return out;
+}

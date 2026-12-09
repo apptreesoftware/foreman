@@ -3,11 +3,12 @@ import { join } from "node:path";
 import { loadConfig } from "../config.ts";
 import { Controller, Mutex } from "../control.ts";
 import { describeDoctorPage, readDoctorReport } from "../doctor.ts";
+import { endpointClashes, otherEndpoints } from "../endpoint.ts";
 import { realExec } from "../exec.ts";
 import { readFeed } from "../feed.ts";
 import { GitHub } from "../github.ts";
 import { fileHookLog } from "../hooks.ts";
-import { type Instance, listInstances } from "../instance.ts";
+import { type Instance, listInstances, repoDirOfInstance } from "../instance.ts";
 import { launchdInstalled } from "../launchd-status.ts";
 import { log } from "../log.ts";
 import { buildSnapshot, ensureLogin, realCtx, runForever, runOnce } from "../loop.ts";
@@ -65,6 +66,23 @@ export async function runDaemon(
   const { config: repo, error: repoError } = loadRepoConfigSafe(cfg.repoDir);
   if (repoError) {
     process.stderr.write(`foreman: ${repoError}\n`);
+    process.exit(2);
+  }
+  // Two applications behind one address or one port cannot both be reached, and each instance's
+  // sessions would find the other's. Refused here, naming both, rather than found mid-session.
+  const clashes = endpointClashes(
+    { name: instance.name, endpoint: repo.endpoint },
+    otherEndpoints(
+      instance.name,
+      listInstances().map((i) => ({ name: i.name, repoDir: repoDirOfInstance(i) })),
+      (dir) => {
+        const other = loadRepoConfigSafe(dir);
+        return other.error ? null : other.config;
+      },
+    ),
+  );
+  if (clashes.length > 0) {
+    process.stderr.write(`foreman: ${clashes.join("; ")}\n`);
     process.exit(2);
   }
   const once = o.once;
