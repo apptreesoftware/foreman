@@ -2881,6 +2881,126 @@ describe("runOnce and the endpoint", () => {
     expect(checks).toBe(0);
   });
 
+  it("checks nothing on a dry run, which starts no session", async () => {
+    let checks = 0;
+    await runOnce(
+      ctx({
+        gh: ready().gh,
+        exec: okExec,
+        repo: repoWithEndpoint,
+        dryRun: true,
+        checkEndpoint: async () => {
+          checks++;
+          return null;
+        },
+      }),
+    );
+    expect(checks).toBe(0);
+  });
+
+  it("holds the resume of an open builder session while the endpoint is unreachable", async () => {
+    const claimed = issue({
+      number: 11,
+      status: "In Progress",
+      comments: [comment(fmt.claimed("mac-a", hoursAgo(1), "builder", 1))],
+    });
+    // Without the hold this snapshot plans exactly one action: the resume.
+    expect(plan(snapshot({ issues: [claimed] }), repoWithEndpoint).map((a) => a.type)).toEqual([
+      "resume",
+    ]);
+    const { gh } = fakeGh([claimed]);
+    const state = memState();
+    const spawned: string[][] = [];
+    let checks = 0;
+    const out = await runOnce(
+      ctx({
+        gh,
+        exec: okExec,
+        repo: repoWithEndpoint,
+        state: state.store,
+        spawn: async (cmd, args, opts) => {
+          spawned.push([cmd, ...args]);
+          return okSpawn({ outcome: "pr_opened", pr: 5, notes: "" })(cmd, args, opts);
+        },
+        checkEndpoint: async () => {
+          checks++;
+          return "port 3101 held by pid 977 (/Users/someone/other)";
+        },
+      }),
+    );
+    expect(checks).toBe(1);
+    expect(spawned).toEqual([]);
+    expect(out.didWork).toBe(false);
+    const board = state.get().board as Board | undefined;
+    expect((board?.waiting ?? []).filter((w) => w.kind === "endpoint")).toEqual([
+      {
+        kind: "endpoint",
+        subject: "endpoint",
+        detail: "port 3101 held by pid 977 (/Users/someone/other)",
+        since: null,
+      },
+    ]);
+  });
+
+  it("tells a session of a role that needs the endpoint its URL and port, and no other role's", async () => {
+    const line = "Endpoint: https://app.example.dev reaches local port 3101 on this machine.";
+    const recording = (outcome: object) => {
+      const inputs: string[] = [];
+      const spawn: Spawner = async (cmd, args, opts) => {
+        inputs.push(opts.input);
+        return okSpawn(outcome)(cmd, args, opts);
+      };
+      return { inputs, spawn };
+    };
+    let checks = 0;
+    const check = async () => {
+      checks++;
+      return null;
+    };
+
+    const builder = recording({ outcome: "pr_opened", pr: 5, notes: "" });
+    const built = ready();
+    await runOnce(
+      ctx({
+        gh: built.gh,
+        exec: okExec,
+        repo: repoWithEndpoint,
+        spawn: builder.spawn,
+        checkEndpoint: check,
+      }),
+    );
+    expect(
+      built.calls.some(
+        (c) => c.startsWith("comment issue 10 claimed by mac-a") && c.includes("role=builder"),
+      ),
+    ).toBe(true);
+    expect(builder.inputs).toHaveLength(1);
+    expect(builder.inputs[0]).toContain(line);
+    expect(checks).toBe(1);
+
+    // The reviewer is not in the endpoint's roles: its session starts unchecked and is not told.
+    const reviewer = recording({ outcome: "approved", pr: 9, notes: "" });
+    const reviewed = fakeGh([issue({ number: 13, status: "In Review" })]);
+    reviewed.gh.listOpenPRs = async () => [pr({ issue: 13, number: 9 })];
+    await runOnce(
+      ctx({
+        gh: reviewed.gh,
+        exec: okExec,
+        repo: repoWithEndpoint,
+        spawn: reviewer.spawn,
+        checkEndpoint: check,
+      }),
+    );
+    expect(
+      reviewed.calls.some(
+        (c) => c.startsWith("comment issue 13 claimed by mac-a") && c.includes("role=reviewer"),
+      ),
+    ).toBe(true);
+    expect(reviewer.inputs).toHaveLength(1);
+    expect(reviewer.inputs[0]).not.toContain("Endpoint:");
+    expect(checks).toBe(1);
+  });
+
   it("treats a check that throws as unreachable rather than starting blind", async () => {
     const { gh, calls } = ready();
     await runOnce(

@@ -19,7 +19,8 @@ const OFFLINE = { header: "X-Tunnel-Error", value: "OFFLINE_3200" };
 
 describe("tunnelVerdict", () => {
   it("passes any answer from an application, whatever its status", () => {
-    // Captured 2026-12-09 from a live tunnel with an application behind it.
+    // The shape (the status, which headers are present) is from a real response of a tunnel with
+    // an application behind it.
     const app: TunnelAnswer = {
       kind: "response",
       status: 404,
@@ -29,8 +30,9 @@ describe("tunnelVerdict", () => {
     expect(tunnelVerdict(URL, { kind: "response", status: 502, headers: {} }, OFFLINE)).toBeNull();
   });
   it("fails the provider's offline answer, matching the header name without regard to case", () => {
-    // Captured 2026-12-09 from an address with no tunnel behind it; the header name and value
-    // are the provider's and are configured, never hardcoded.
+    // The shape (the status, which headers are present) is from a real response of an address
+    // with no tunnel behind it. The provider's header name and value are replaced by
+    // placeholders, because the source names no product; the real ones come from the config.
     const offline: TunnelAnswer = {
       kind: "response",
       status: 404,
