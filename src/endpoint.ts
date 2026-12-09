@@ -1,4 +1,5 @@
 import { resolve, sep } from "node:path";
+import type { Exec } from "./exec.ts";
 import type { Endpoint } from "./repo-config.ts";
 
 /** What one GET to the endpoint's URL came back with. */
@@ -76,4 +77,53 @@ export function endpointClashes(mine: InstanceEndpoint, others: InstanceEndpoint
       );
   }
   return out;
+}
+
+/** How long one GET to the tunnel may take before it counts as no answer. */
+export const TUNNEL_TIMEOUT_MS = 5_000;
+
+export interface EndpointDeps {
+  /** One GET to `url`; resolves with what came back, never rejects. */
+  fetch: (url: string, timeoutMs: number) => Promise<TunnelAnswer>;
+  exec: Exec;
+  /** Where this instance's worktrees live: a listener started from inside it is ours. */
+  worktreesDir: string;
+}
+
+/**
+ * Why a session that needs the endpoint cannot start now, or null when it can: the tunnel must
+ * answer, and the port must be free or held by a process started from one of this instance's
+ * worktrees. Reads only: it never stops a process and never touches the tunnel.
+ */
+export async function checkEndpoint(e: Endpoint, d: EndpointDeps): Promise<string | null> {
+  const tunnel = tunnelVerdict(e.url, await d.fetch(e.url, TUNNEL_TIMEOUT_MS), e.offline);
+  if (tunnel) return tunnel;
+  const listening = await d.exec("lsof", ["-nP", `-iTCP:${e.port}`, "-sTCP:LISTEN", "-Fp"]);
+  for (const pid of parseListenerPids(listening.stdout)) {
+    const cwd = parseCwd(
+      (await d.exec("lsof", ["-a", "-p", String(pid), "-d", "cwd", "-Fn"])).stdout,
+    );
+    if (cwd && isInside(cwd, d.worktreesDir)) continue;
+    return `port ${e.port} held by pid ${pid} (${cwd ?? "working directory unknown"})`;
+  }
+  return null;
+}
+
+/** The real GET: no redirects followed, header names lowercased, every failure an answer. */
+export async function realTunnelFetch(url: string, timeoutMs: number): Promise<TunnelAnswer> {
+  try {
+    const r = await fetch(url, {
+      method: "GET",
+      redirect: "manual",
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    const headers: Record<string, string> = {};
+    r.headers.forEach((v, k) => {
+      headers[k.toLowerCase()] = v;
+    });
+    await r.body?.cancel();
+    return { kind: "response", status: r.status, headers };
+  } catch (e) {
+    return { kind: "error", message: e instanceof Error ? e.message : String(e) };
+  }
 }

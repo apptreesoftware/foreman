@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  checkEndpoint,
+  type EndpointDeps,
   endpointClashes,
   isInside,
   parseCwd,
@@ -7,6 +9,7 @@ import {
   type TunnelAnswer,
   tunnelVerdict,
 } from "./endpoint.ts";
+import type { Endpoint } from "./repo-config.ts";
 
 const URL = "https://app.example.dev";
 const OFFLINE = { header: "X-Tunnel-Error", value: "OFFLINE_3200" };
@@ -93,5 +96,65 @@ describe("endpointClashes", () => {
         { name: "b", endpoint: { url: "https://b.example.dev", port: 3101 } },
       ]),
     ).toEqual([]);
+  });
+});
+
+describe("checkEndpoint", () => {
+  const endpoint: Endpoint = {
+    url: URL,
+    port: 3101,
+    roles: ["builder", "validator"],
+    offline: OFFLINE,
+  };
+  const up: TunnelAnswer = { kind: "response", status: 502, headers: {} };
+  /** `listeners` maps a pid on the port to its working directory. */
+  const deps = (answer: TunnelAnswer, listeners: Record<number, string> = {}) => {
+    const ran: string[] = [];
+    const d: EndpointDeps = {
+      fetch: async (url, timeoutMs) => {
+        ran.push(`GET ${url} ${timeoutMs}`);
+        return answer;
+      },
+      exec: async (cmd, args) => {
+        ran.push(`${cmd} ${args.join(" ")}`);
+        if (args.includes("-sTCP:LISTEN")) {
+          const out = Object.keys(listeners)
+            .map((p) => `p${p}\nf9\n`)
+            .join("");
+          // lsof exits 1 when nothing matches.
+          return { code: out ? 0 : 1, stdout: out, stderr: "" };
+        }
+        const pid = Number(args[args.indexOf("-p") + 1]);
+        return { code: 0, stdout: `p${pid}\nfcwd\nn${listeners[pid]}\n`, stderr: "" };
+      },
+      worktreesDir: "/work/clone/.worktrees",
+    };
+    return { d, ran };
+  };
+
+  it("passes when the tunnel answers and nothing listens on the port", async () => {
+    const { d, ran } = deps(up);
+    expect(await checkEndpoint(endpoint, d)).toBeNull();
+    expect(ran).toEqual([
+      "GET https://app.example.dev 5000",
+      "lsof -nP -iTCP:3101 -sTCP:LISTEN -Fp",
+    ]);
+  });
+  it("passes when the listener was started from one of this instance's worktrees", async () => {
+    const { d } = deps(up, { 4021: "/work/clone/.worktrees/12" });
+    expect(await checkEndpoint(endpoint, d)).toBeNull();
+  });
+  it("fails, naming the process and where it runs, when something else holds the port", async () => {
+    const { d } = deps(up, { 4021: "/work/clone/.worktrees/12", 977: "/Users/someone/other" });
+    expect(await checkEndpoint(endpoint, d)).toBe(
+      "port 3101 held by pid 977 (/Users/someone/other)",
+    );
+  });
+  it("fails on an offline tunnel without looking at the port", async () => {
+    const { d, ran } = deps({ kind: "error", message: "timed out" }, { 977: "/elsewhere" });
+    expect(await checkEndpoint(endpoint, d)).toBe(
+      "tunnel offline: https://app.example.dev (timed out)",
+    );
+    expect(ran).toEqual(["GET https://app.example.dev 5000"]);
   });
 });
