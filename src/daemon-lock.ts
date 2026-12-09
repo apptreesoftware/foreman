@@ -73,6 +73,8 @@ function sleepMs(ms: number): void {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 
+/** How long after a takeover the lock is read again to confirm it is still ours. */
+const CONFIRM_MS = 100;
 /** How long a takeover may hold `daemon.lock.break` before another process may clear it. */
 const BREAK_ABANDONED_MS = 10_000;
 /** How long a process waits for another's takeover to finish before it gives up and refuses. */
@@ -173,7 +175,13 @@ export function acquireDaemonLock(
     const seen = holderOf(path);
     if (seen === pid) return held;
     if (seen !== null && pidAlive(seen) && isDaemon(seen)) return { ok: false, holder: seen };
-    if (takeOver(path, temp, seen, pause)) return held;
+    if (takeOver(path, temp, seen, pause)) {
+      // A takeover that raced another one can still have been undone: look again before
+      // anything is started on the strength of this lock.
+      (deps.wait ?? sleepMs)(CONFIRM_MS);
+      const now = holderOf(path);
+      return now === pid ? held : { ok: false, holder: now };
+    }
     return { ok: false, holder: holderOf(path) };
   } finally {
     try {

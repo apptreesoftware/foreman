@@ -150,6 +150,36 @@ describe("acquireDaemonLock and the break file", () => {
   }, 10000);
 });
 
+describe("acquireDaemonLock confirming a takeover", () => {
+  const never = () => false;
+  const yes = () => true;
+  it("waits and re-reads the lock after a takeover, and refuses naming a different holder", () => {
+    const d = dir();
+    writeFileSync(join(d, LOCK_FILENAME), "200\n");
+    const waits: number[] = [];
+    const r = acquireDaemonLock(d, 100, never, yes, {
+      wait: (ms) => {
+        waits.push(ms);
+        unlinkSync(join(d, LOCK_FILENAME));
+        writeFileSync(join(d, LOCK_FILENAME), "300\n");
+      },
+    });
+    expect(waits).toEqual([100]);
+    expect(r).toEqual({ ok: false, holder: 300 });
+  });
+  it("keeps the lock when it still names this pid after the wait", () => {
+    const d = dir();
+    writeFileSync(join(d, LOCK_FILENAME), "200\n");
+    expect(acquireDaemonLock(d, 100, never, yes, { wait: () => {} }).ok).toBe(true);
+  });
+  it("does not wait after a plain free-lock acquisition", () => {
+    const d = dir();
+    let waited = false;
+    expect(acquireDaemonLock(d, 100, never, yes, { wait: () => (waited = true) }).ok).toBe(true);
+    expect(waited).toBe(false);
+  });
+});
+
 describe("isForemanDaemonCommand", () => {
   it("is true for a foreman daemon's command line, from launchd, start or a clone", () => {
     expect(
