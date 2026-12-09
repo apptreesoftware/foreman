@@ -48,6 +48,22 @@ export async function runDaemon(
     process.stderr.write(`foreman: project is not set; run foreman -p ${instance.name} init\n`);
     process.exit(2);
   }
+  // One daemon per instance. Two each resume the other's open claims and start a second builder
+  // in the same worktree (issue #22: launchd's daemon and one from `foreman start` on 2026-12-01).
+  // Taken before anything touches the clone, so a refused copy that launchd restarts every
+  // minute does not pull the shared clone each time.
+  // A live pid that is not a foreman daemon is a reused pid, and its lock is stale.
+  const daemonLock =
+    o.once && o.dryRun
+      ? null
+      : acquireDaemonLock(STATE_DIR, process.pid, pidAlive, isForemanDaemon);
+  if (daemonLock && !daemonLock.ok) {
+    process.stderr.write(
+      `${lockRefusal(instance.name, daemonLock.holder, join(STATE_DIR, LOCK_FILENAME))}\n`,
+    );
+    process.exit(2);
+  }
+  if (daemonLock?.ok) process.on("exit", () => daemonLock.release());
   // Spec §4.4: the launchd wrapper this daemon replaced pulled the clone before starting, and
   // nothing else updates it — `config.json` is read once per process from `repoDir` and the hooks
   // resolve under it, so without this a merged PR that changes either takes effect only after a
@@ -90,18 +106,6 @@ export async function runDaemon(
     log("warn", "endpoint clash; holding the roles that need the endpoint", { clashes });
   const once = o.once;
   const dryRun = o.dryRun;
-  // One daemon per instance. Two each resume the other's open claims and start a second builder
-  // in the same worktree (issue #22: launchd's daemon and one from `foreman start` on 2026-12-01).
-  // A live pid that is not a foreman daemon is a reused pid, and its lock is stale.
-  const daemonLock =
-    once && dryRun ? null : acquireDaemonLock(STATE_DIR, process.pid, pidAlive, isForemanDaemon);
-  if (daemonLock && !daemonLock.ok) {
-    process.stderr.write(
-      `${lockRefusal(instance.name, daemonLock.holder, join(STATE_DIR, LOCK_FILENAME))}\n`,
-    );
-    process.exit(2);
-  }
-  if (daemonLock?.ok) process.on("exit", () => daemonLock.release());
   const hookLog = fileHookLog(STATE_DIR);
 
   const result = await preflight(cfg, {
