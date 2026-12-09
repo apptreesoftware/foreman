@@ -18,7 +18,7 @@ import { runDoctorCommand } from "./doctor.ts";
 import { runHookCommand } from "./hooks.ts";
 import { addInstance, formatList, parseWebPort } from "./instances.ts";
 import { launchdInstall, launchdLabel, launchdUninstall } from "./launchd.ts";
-import { startPlan } from "./start-plan.ts";
+import { launchdRestartMessage, startPlan } from "./start-plan.ts";
 
 /** Spawns `foreman -p <name> run` detached, with both streams appended to the instance's log. */
 async function start(instance: Instance, out: (s: string) => void): Promise<number> {
@@ -62,7 +62,10 @@ async function restart(instance: Instance, out: (s: string) => void): Promise<nu
   // A launchd-managed instance comes back by launchd's own restart; a second daemon from here
   // would race it (issue #22).
   if (await launchdInstalled(launchdLabel(instance.name))) {
-    out(`stopped; launchd starts ${instance.name} again within a minute`);
+    // `ctl stop` reports a timed-out wait only in its output, so ask state.json directly.
+    const st = readState(instance.dir);
+    const exited = !st || st.exitedAt !== null || !pidAlive(st.pid);
+    out(launchdRestartMessage(instance.name, exited));
     return 0;
   }
   return start(instance, out);
