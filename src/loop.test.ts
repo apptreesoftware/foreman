@@ -2793,3 +2793,83 @@ describe("runOnce doctor", () => {
     expect(mem.get().doctor ?? null).toBeNull();
   });
 });
+
+describe("runOnce and the endpoint", () => {
+  const repoWithEndpoint = {
+    ...defaultRepoConfig(),
+    endpoint: {
+      url: "https://app.example.dev",
+      port: 3101,
+      roles: ["builder" as const, "validator" as const],
+    },
+  };
+  // Preflight needs `gh`/`claude` to answer; this stdout keeps `claude auth status` happy.
+  const okExec: Exec = async () => ({
+    code: 0,
+    stdout: '{"loggedIn":true,"authMethod":"claude.ai"}\nToken scopes: \'project\', \'repo\'\n',
+    stderr: "",
+  });
+  const ready = () => fakeGh([issue({ number: 10 })]);
+
+  it("starts no builder while the endpoint is unreachable, and says why on the board", async () => {
+    const { gh, calls } = ready();
+    const state = memState();
+    let checks = 0;
+    const out = await runOnce(
+      ctx({
+        gh,
+        exec: okExec,
+        repo: repoWithEndpoint,
+        state: state.store,
+        checkEndpoint: async () => {
+          checks++;
+          return "tunnel offline: https://app.example.dev (timed out)";
+        },
+      }),
+    );
+    expect(checks).toBe(1);
+    expect(calls.some((c) => c.startsWith("comment issue 10 claimed by"))).toBe(false);
+    expect(out.didWork).toBe(false);
+    const board = state.get().board as Board | undefined;
+    const waiting = board?.waiting ?? [];
+    expect(waiting.filter((w) => w.kind === "endpoint").map((w) => w.detail)).toEqual([
+      "tunnel offline: https://app.example.dev (timed out)",
+    ]);
+  });
+
+  it("starts the builder when the endpoint is reachable", async () => {
+    const { gh, calls } = ready();
+    await runOnce(
+      ctx({ gh, exec: okExec, repo: repoWithEndpoint, checkEndpoint: async () => null }),
+    );
+    expect(calls.some((c) => c.startsWith("comment issue 10 claimed by"))).toBe(true);
+  });
+
+  it("does not check on a tick that would start no session needing it, or with no endpoint declared", async () => {
+    let checks = 0;
+    const check = async () => {
+      checks++;
+      return null;
+    };
+    await runOnce(
+      ctx({ gh: fakeGh([]).gh, exec: okExec, repo: repoWithEndpoint, checkEndpoint: check }),
+    );
+    await runOnce(ctx({ gh: ready().gh, exec: okExec, checkEndpoint: check }));
+    expect(checks).toBe(0);
+  });
+
+  it("treats a check that throws as unreachable rather than starting blind", async () => {
+    const { gh, calls } = ready();
+    await runOnce(
+      ctx({
+        gh,
+        exec: okExec,
+        repo: repoWithEndpoint,
+        checkEndpoint: async () => {
+          throw new Error("lsof: not found");
+        },
+      }),
+    );
+    expect(calls.some((c) => c.startsWith("comment issue 10 claimed by"))).toBe(false);
+  });
+});
