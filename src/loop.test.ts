@@ -901,7 +901,7 @@ describe("execute", () => {
     epic: 200,
     tasks: [{ title: "t1", body: "b1\n\nParent epic: #200", labels: ["phase:2", "size:S"] }],
     prerequisites: [
-      { title: "Credentials file", body: "Put it in the clone.", check: "test -s a.yaml" },
+      { title: "Credentials file", body: "Put it in the clone." },
       { title: "Limited-rights test user", body: "Ask the administrators." },
     ],
   });

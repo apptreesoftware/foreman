@@ -429,14 +429,7 @@ describe("prerequisites in Waiting", () => {
     // The generic needs-owner loop must not list it a second time.
     expect(items.filter((i) => i.subject === "#42")).toHaveLength(1);
   });
-  it("adds the last check failure, and lists nothing for a closed one", () => {
-    const failed = prerequisite({
-      comments: [comment("prerequisite check failed on mac-a: exit 1\n\nno such file")],
-    });
-    const items = describeWaiting(snapshot({ issues: [failed] }), INPUT);
-    expect(items.map((i) => i.detail)).toContain(
-      "prerequisite for epic #1: Credentials file (prerequisite check failed on mac-a: exit 1)",
-    );
+  it("lists nothing for a closed prerequisite", () => {
     const none = describeWaiting(snapshot({ issues: [prerequisite({ state: "CLOSED" })] }), INPUT);
     expect(none.filter((i) => i.subject === "#42")).toEqual([]);
   });

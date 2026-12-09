@@ -11,7 +11,7 @@ import {
   targetOf,
 } from "./phase.ts";
 import { heldPhases, issuePhase } from "./pick.ts";
-import { lastCheckFailure, openPrerequisites, prerequisiteFor } from "./prerequisites.ts";
+import { openPrerequisites, prerequisiteFor } from "./prerequisites.ts";
 import { defaultRepoConfig, type RepoConfig } from "./repo-config.ts";
 import { WAIT_KINDS, type WaitItem } from "./state-file.ts";
 import type { Snapshot } from "./types.ts";
@@ -84,16 +84,13 @@ export function describeWaiting(
       });
   }
   // An open prerequisite carries `needs-owner`, so the generic non-epic loop below would list it
-  // a second time as a bare "needs owner"; this entry names its epic and its last check failure.
+  // a second time as a bare "needs owner"; this entry names its epic.
   const prerequisites = openPrerequisites(s.issues);
   for (const p of prerequisites) {
-    const failure = lastCheckFailure(p.comments);
     out.push({
       kind: "human",
       subject: `#${p.number}`,
-      detail: `prerequisite for epic #${prerequisiteFor(p.body)}: ${p.title}${
-        failure ? ` (${failure})` : ""
-      }`,
+      detail: `prerequisite for epic #${prerequisiteFor(p.body)}: ${p.title}`,
       since: p.updatedAt,
     });
   }

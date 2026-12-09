@@ -53,13 +53,7 @@ import {
 import { matchedSkipLabels } from "./pick.ts";
 import { fetchOrigin, listPlanFilesOnMain, readPlanFileOnMain } from "./plans.ts";
 import { graphqlBudget, preflight } from "./preflight.ts";
-import {
-  type PlannedPrerequisite,
-  PREREQUISITE_LABEL,
-  prerequisiteBody,
-  prerequisiteFor,
-  runPrerequisiteChecks,
-} from "./prerequisites.ts";
+import { PREREQUISITE_LABEL, prerequisiteBody, prerequisiteFor } from "./prerequisites.ts";
 import { PACKAGE_ROOT, writeSessionFiles } from "./prompts.ts";
 import { ledgerInterrupt } from "./release.ts";
 import { defaultRepoConfig, type RepoConfig, resolveTargetBranch } from "./repo-config.ts";
@@ -932,23 +926,6 @@ export function firstIssueRef(notes: string): number | null {
   return m ? Number(m[1]) : null;
 }
 
-/** The prerequisites of an epic's merged plan; empty when the plan is not on the target branch. */
-async function plannedPrerequisites(
-  ctx: Ctx,
-  s: Snapshot,
-  epicNumber: number,
-): Promise<PlannedPrerequisite[]> {
-  const epic = s.epics.find((e) => e.number === epicNumber);
-  if (!epic) return [];
-  const nn = planPhaseNumber(epic.labels, epic.specPath ?? "");
-  const file = (await ctx.planFiles())
-    .filter((f) => nn && f.includes(`phase-${nn}-plan.issues.json`))
-    .sort()
-    .at(-1);
-  const text = file ? await ctx.readPlanFile(file) : null;
-  return text ? (PlanIssuesSchema.parse(JSON.parse(text)).prerequisites ?? []) : [];
-}
-
 /** True when the plan's tasks were written to GitHub; false when it was left for a later tick. */
 async function applyPlan(ctx: Ctx, epicNumber: number, snapshot?: Snapshot): Promise<boolean> {
   const { gh, cfg } = ctx;
@@ -1433,24 +1410,6 @@ export async function runOnce(ctx: Ctx): Promise<TickOutcome> {
   } catch (e) {
     log("warn", "decision resume failed", { error: e instanceof Error ? e.message : String(e) });
   }
-  // A prerequisite whose check passes is closed without the owner. The snapshot still shows it
-  // open, so its epic's tasks are picked on the next tick, which is why a close counts as work.
-  let supplied: number[] = [];
-  try {
-    supplied = await runPrerequisiteChecks(snapshot.issues, {
-      gh: ctx.gh,
-      exec: ctx.exec,
-      repoDir: ctx.cfg.repoDir,
-      host: ctx.cfg.host,
-      now: ctx.now,
-      dryRun: ctx.dryRun,
-      planFor: (epic) => plannedPrerequisites(ctx, snapshot, epic),
-    });
-  } catch (e) {
-    log("warn", "prerequisite checks failed", {
-      error: e instanceof Error ? e.message : String(e),
-    });
-  }
   const actions = plan(snapshot, ctx.repo);
   const names = actions.map((a) =>
     // Every non-idle Action variant carries either "issue" or "epic" — never neither — so a
@@ -1487,7 +1446,7 @@ export async function runOnce(ctx: Ctx): Promise<TickOutcome> {
   }
   const afterReads = await graphqlBudget(ctx.exec);
   // A dry run writes nothing, so its resumes changed nothing either.
-  let didWork = !ctx.dryRun && (resumed.length > 0 || supplied.length > 0);
+  let didWork = !ctx.dryRun && resumed.length > 0;
   let worked: Action["type"] | null = null;
   for (const a of actions) {
     if (ctx.signal.aborted) {

@@ -10,6 +10,8 @@
 
 **Deliberately not in this plan:** a one-click close for a prerequisite on the status page. The Waiting list names the issue; the owner closes it on GitHub, or its check closes it. The design's sentence about "the affordance decisions have" is narrowed to that in Task 8.
 
+**Changed after review (2026-12-09):** Task 7 (check commands) was built, reviewed and then removed by owner decision, together with the `check` key of Task 2 and the check wording of Tasks 6 and 8. A check command was read from the plan file as it stands on the target branch, which an unattended pull request can change. The hold ships without checks; checks are to be designed separately with the command pinned to what the owner approved. Two review fixes were added: prerequisites are filed before any task is armed, and a filed prerequisite missing from the board is added on retry.
+
 **Before starting:** work in `/Users/coreys/apptree/upgrade/wt-foreman-prereq` (branch `feat/prerequisites-hold`, cut from `origin/main`). Run `pnpm install` once. Every commit must leave `pnpm lint && pnpm typecheck && pnpm test` green.
 
 ---
