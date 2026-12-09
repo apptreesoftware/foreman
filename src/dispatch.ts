@@ -24,6 +24,7 @@ export const OUTCOME_KINDS = [
   "blocked",
   "phase_closed",
   "plan_drafted",
+  "researched",
 ] as const;
 export const OutcomeSchema = z.object({
   outcome: z.enum(OUTCOME_KINDS),
