@@ -81,7 +81,7 @@ describe("endpointClashes", () => {
       ]),
     ).toEqual([]);
   });
-  it("names both instances for a shared port and for a shared URL, ignoring case and a trailing slash", () => {
+  it("names both instances for a shared port and for a shared host, ignoring case and a trailing slash", () => {
     expect(
       endpointClashes(mine, [
         { name: "b", endpoint: { url: "https://b.example.dev", port: 3101 } },
@@ -89,8 +89,31 @@ describe("endpointClashes", () => {
       ]),
     ).toEqual([
       "instances a and b both declare endpoint port 3101",
-      "instances a and c both declare endpoint URL https://a.example.dev",
+      "instances a and c both declare endpoint host a.example.dev",
     ]);
+  });
+  it("treats one host as one address, whatever the path, the scheme or an explicit default port", () => {
+    const clash = ["instances a and b both declare endpoint host a.example.dev"];
+    for (const url of [
+      "https://a.example.dev/x",
+      "http://a.example.dev",
+      "https://a.example.dev:443/x",
+    ])
+      expect(endpointClashes(mine, [{ name: "b", endpoint: { url, port: 3102 } }]), url).toEqual(
+        clash,
+      );
+    expect(
+      endpointClashes(mine, [
+        { name: "b", endpoint: { url: "https://a.example.dev:8443", port: 3102 } },
+      ]),
+    ).toEqual([]);
+  });
+  it("compares a URL it cannot parse as written, without regard to case", () => {
+    expect(
+      endpointClashes({ name: "a", endpoint: { url: "Not A URL", port: 3101 } }, [
+        { name: "b", endpoint: { url: "not a url", port: 3102 } },
+      ]),
+    ).toEqual(["instances a and b both declare endpoint host not a url"]);
   });
   it("is empty when this instance declares none", () => {
     expect(

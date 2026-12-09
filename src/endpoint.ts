@@ -55,26 +55,33 @@ export interface InstanceEndpoint {
   endpoint: Pick<Endpoint, "url" | "port"> | undefined;
 }
 
-const normalUrl = (u: string) => u.toLowerCase().replace(/\/+$/, "");
+/** The host (and any non-default port) a URL names; one that does not parse compares as written. */
+function hostOf(u: string): string {
+  try {
+    return new URL(u).host.toLowerCase();
+  } catch {
+    return u.toLowerCase();
+  }
+}
 
 /**
  * Every way this instance's endpoint collides with another instance's: one message per shared
- * port and per shared URL, naming both. Two applications behind one address or one port cannot
+ * port and per shared host, naming both. The host is what is compared, because a different path
+ * or scheme is still the same address. Two applications behind one address or one port cannot
  * both be reached, and each session would find the other's.
  */
 export function endpointClashes(mine: InstanceEndpoint, others: InstanceEndpoint[]): string[] {
   const out: string[] = [];
   if (!mine.endpoint) return out;
+  const host = hostOf(mine.endpoint.url);
   for (const o of others) {
     if (!o.endpoint) continue;
     if (o.endpoint.port === mine.endpoint.port)
       out.push(
         `instances ${mine.name} and ${o.name} both declare endpoint port ${mine.endpoint.port}`,
       );
-    if (normalUrl(o.endpoint.url) === normalUrl(mine.endpoint.url))
-      out.push(
-        `instances ${mine.name} and ${o.name} both declare endpoint URL ${normalUrl(mine.endpoint.url)}`,
-      );
+    if (hostOf(o.endpoint.url) === host)
+      out.push(`instances ${mine.name} and ${o.name} both declare endpoint host ${host}`);
   }
   return out;
 }
