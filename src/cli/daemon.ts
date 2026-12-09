@@ -95,7 +95,7 @@ export async function runDaemon(
   const daemonLock = once && dryRun ? null : acquireDaemonLock(STATE_DIR, process.pid, pidAlive);
   if (daemonLock && !daemonLock.ok) {
     process.stderr.write(
-      `foreman: instance ${instance.name} is already served by pid ${daemonLock.holder}; stop it first\n`,
+      `foreman: instance ${instance.name} is already served by pid ${daemonLock.holder ?? "unknown"}; stop it first\n`,
     );
     process.exit(2);
   }
