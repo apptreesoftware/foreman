@@ -23,8 +23,8 @@ export function plan(
   waiting: ReadonlySet<Role> = new Set(),
   held: ReadonlySet<number> = new Set(),
 ): Action[] {
-  const resume = resumeAction(s);
-  if (resume && !waiting.has(resume.role) && !held.has(resume.issue)) return [resume];
+  const resume = resumeAction(s, held);
+  if (resume && !waiting.has(resume.role)) return [resume];
   const out: Action[] = [
     ...mergeActions(s),
     // Before the pick: a rerun that turns the checks green makes the next tick's merge possible

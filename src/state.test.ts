@@ -44,6 +44,19 @@ describe("plan", () => {
       { type: "claim", issue: 12, role: "builder", pr: null, round: 1 },
     ]);
   });
+  it("resumes the next open claim on this host when the first is held", () => {
+    const mk = (n: number) =>
+      issue({
+        number: n,
+        status: "In Progress",
+        comments: [comment(fmt.claimed("mac-a", hoursAgo(1), "builder", 1))],
+      });
+    const s = snapshot({ issues: [mk(11), mk(12)] });
+    expect(plan(s)).toMatchObject([{ type: "resume", issue: 11 }]);
+    expect(plan(s, defaultRepoConfig(), new Set(), new Set([11]))).toMatchObject([
+      { type: "resume", issue: 12 },
+    ]);
+  });
   it("does not claim a held issue, and claims the next candidate instead", () => {
     const s = snapshot({ issues: [issue({ number: 10 }), issue({ number: 12 })] });
     const first = plan(s).find((a) => a.type === "claim");
