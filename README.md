@@ -517,7 +517,7 @@ Before a session of a role in `roles` (default: builder and validator), the fore
 
 The foreman only looks. It never starts, stops or repoints a tunnel, and never stops a process: a leftover listener is the `after-session` hook's job.
 
-Two instances on one machine may not declare the same `url` or the same `port`: the second daemon refuses to start and names both.
+Two instances on one machine may not declare the same `url` or the same `port`. While they do, every instance that declares it starts no session of the roles that need it and shows the clash under Waiting, until one of the two configs is changed and the daemons are restarted.
 
 ### `rules.md`
 

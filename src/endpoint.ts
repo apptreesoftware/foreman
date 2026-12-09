@@ -79,6 +79,16 @@ export function endpointClashes(mine: InstanceEndpoint, others: InstanceEndpoint
   return out;
 }
 
+/**
+ * What answers this instance's endpoint checks while it clashes with another instance: the clash
+ * itself, with no probe made. Null when nothing clashes, so the real check runs.
+ */
+export function clashCheck(clashes: string[]): (() => Promise<string>) | null {
+  if (clashes.length === 0) return null;
+  const reason = clashes.join("; ");
+  return async () => reason;
+}
+
 /** How long one GET to the tunnel may take before it counts as no answer. */
 export const TUNNEL_TIMEOUT_MS = 5_000;
 

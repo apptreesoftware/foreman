@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   checkEndpoint,
+  clashCheck,
   type EndpointDeps,
   endpointClashes,
   isInside,
@@ -97,6 +98,21 @@ describe("endpointClashes", () => {
         { name: "b", endpoint: { url: "https://b.example.dev", port: 3101 } },
       ]),
     ).toEqual([]);
+  });
+});
+
+describe("clashCheck", () => {
+  it("is null when nothing clashes, so the real check runs", () => {
+    expect(clashCheck([])).toBeNull();
+  });
+  it("answers every check with the clash text, without probing anything", async () => {
+    const check = clashCheck([
+      "instances a and b both declare endpoint port 3101",
+      "instances a and c both declare endpoint host a.example.dev",
+    ]);
+    expect(await check?.()).toBe(
+      "instances a and b both declare endpoint port 3101; instances a and c both declare endpoint host a.example.dev",
+    );
   });
 });
 
