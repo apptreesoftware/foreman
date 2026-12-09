@@ -769,6 +769,160 @@ describe("execute", () => {
     expect(calls).toContain("removeLabels issue 200 agent-ready");
     expect(calls).toContain("unassign 200 matthewtsmith");
   });
+  describe("two-stage planner", () => {
+    // Replies with `outcome` under the session id the foreman gave it (as the real CLI does),
+    // and keeps the prompt and the id.
+    const spawnAs = (outcome: object, prompts: string[], ids: string[] = []): Spawner => {
+      const inner = okSpawn(outcome);
+      return async (c, a, o) => {
+        prompts.push(o.input);
+        const sid = a[a.indexOf("--session-id") + 1] as string;
+        ids.push(sid);
+        const r = await inner(c, a, o);
+        return { ...r, stdout: r.stdout.replace('"session_id":"s"', `"session_id":"${sid}"`) };
+      };
+    };
+    const epicIssue = (comments: Issue["comments"] = []) =>
+      issue({
+        number: 200,
+        title: "Phase 2",
+        labels: ["epic", "phase:2", "agent-ready"],
+        comments,
+      });
+    // A gh whose comments land on the issue, so the next dispatch reads what the last one wrote.
+    const ledgerGh = (comments: Issue["comments"] = []) => {
+      const iss = epicIssue(comments);
+      const { gh, calls } = fakeGh([iss]);
+      const post = gh.comment;
+      gh.comment = async (kind, n, body) => {
+        await post(kind, n, body);
+        if (kind === "issue" && n === 200)
+          iss.comments.push({ author: "x", body, createdAt: "2026-09-03T12:00:00Z" });
+      };
+      return { gh, calls, iss };
+    };
+    const planAction = { type: "plan", epic: 200 } as const;
+
+    it("tells a fresh epic's planner it is in the research stage", async () => {
+      const prompts: string[] = [];
+      const ids: string[] = [];
+      const { gh } = ledgerGh();
+      await execute(
+        planAction,
+        ctx({ gh, spawn: spawnAs({ outcome: "researched", pr: null, notes: "f" }, prompts, ids) }),
+      );
+      expect(prompts[0]).toContain("Stage: research.");
+      expect(prompts[0]).not.toContain("Stage: draft.");
+    });
+    it("researched in the research stage adds no label, no notice, and keeps the epic", async () => {
+      const n = recordNotify();
+      const { gh, calls } = ledgerGh();
+      await execute(
+        planAction,
+        ctx({
+          gh,
+          notify: n.port,
+          spawn: spawnAs({ outcome: "researched", pr: null, notes: "f" }, []),
+        }),
+      );
+      expect(calls.filter((c) => c.startsWith("addLabels"))).toEqual([]);
+      expect(calls).not.toContain("unassign 200 matthewtsmith");
+      expect(calls).not.toContain("setStatus PVTI_200 In Review");
+      expect(n.events).toEqual([]);
+    });
+    it("the next session after researched is told the draft stage and the session id", async () => {
+      const prompts: string[] = [];
+      const ids: string[] = [];
+      const { gh, iss } = ledgerGh();
+      await execute(
+        planAction,
+        ctx({ gh, spawn: spawnAs({ outcome: "researched", pr: null, notes: "f" }, prompts, ids) }),
+      );
+      await execute(
+        planAction,
+        ctx({ gh, spawn: spawnAs({ outcome: "plan_drafted", pr: 7, notes: "" }, prompts, ids) }),
+      );
+      expect(prompts[1]).toContain("Stage: draft.");
+      expect(prompts[1]).toContain(ids[0]);
+      expect(prompts[1]).toContain("docs/superpowers/plans/*-phase-02-research.md");
+      expect(iss.comments.some((c) => c.body.includes(`session ${ids[1]} finished`))).toBe(true);
+    });
+    it("a draft session that is blocked leaves the next one in the draft stage", async () => {
+      const prompts: string[] = [];
+      const ids: string[] = [];
+      const { gh } = ledgerGh();
+      const run = (o: object) => execute(planAction, ctx({ gh, spawn: spawnAs(o, prompts, ids) }));
+      await run({ outcome: "researched", pr: null, notes: "f" });
+      await run({ outcome: "blocked", pr: null, notes: "stuck" });
+      await run({ outcome: "plan_drafted", pr: 7, notes: "" });
+      expect(prompts.map((p) => /Stage: (\w+)\./.exec(p)?.[1])).toEqual([
+        "research",
+        "draft",
+        "draft",
+      ]);
+    });
+    it("researched in the draft stage blocks the epic", async () => {
+      const { gh, calls } = ledgerGh();
+      const prompts: string[] = [];
+      const ids: string[] = [];
+      await execute(
+        planAction,
+        ctx({ gh, spawn: spawnAs({ outcome: "researched", pr: null, notes: "f" }, prompts, ids) }),
+      );
+      await execute(
+        planAction,
+        ctx({ gh, spawn: spawnAs({ outcome: "researched", pr: null, notes: "g" }, prompts, ids) }),
+      );
+      expect(calls).toContain("addLabels issue 200 blocked");
+      expect(calls.some((c) => c.includes("returned researched outside the research stage"))).toBe(
+        true,
+      );
+      expect(calls).toContain("unassign 200 matthewtsmith");
+    });
+    it("researched from a role other than the planner blocks the task", async () => {
+      const { gh, calls } = fakeGh([issue({ number: 1, status: "In Progress" })]);
+      await execute(
+        { type: "resume", issue: 1, role: "builder", sessionId: "x", pr: null },
+        ctx({ gh, spawn: okSpawn({ outcome: "researched", pr: null, notes: "" }) }),
+      );
+      expect(calls).toContain("addLabels issue 1 blocked");
+    });
+    it("an old planner prompt still works: plan_drafted in the research stage is accepted", async () => {
+      const prompts: string[] = [];
+      const ids: string[] = [];
+      const n = recordNotify();
+      const { gh, calls } = ledgerGh();
+      await execute(
+        planAction,
+        ctx({
+          gh,
+          notify: n.port,
+          spawn: spawnAs({ outcome: "plan_drafted", pr: 7, notes: "" }, prompts, ids),
+        }),
+      );
+      expect(prompts[0]).toContain("Stage: research.");
+      expect(calls).toContain("addLabels issue 200 needs-owner");
+      expect(calls).toContain("removeLabels issue 200 agent-ready");
+      expect(calls).toContain("setStatus PVTI_200 In Review");
+      expect(calls).not.toContain("addLabels issue 200 blocked");
+      expect(n.events).toEqual([{ kind: "plan_drafted", epic: 200, title: "Phase 2", pr: 7 }]);
+    });
+    it("phase_close is told no stage", async () => {
+      const prompts: string[] = [];
+      const ids: string[] = [];
+      const { gh } = fakeGh([
+        issue({ number: 200, labels: ["epic", "phase:2", "plan-approved"], status: "In Progress" }),
+      ]);
+      await execute(
+        { type: "phase_close", epic: 200 },
+        ctx({
+          gh,
+          spawn: spawnAs({ outcome: "phase_closed", pr: null, notes: "" }, prompts, ids),
+        }),
+      );
+      expect(prompts[0]).not.toContain("Stage:");
+    });
+  });
   it("phase_close does not move the epic to In Progress", async () => {
     const { gh, calls } = fakeGh([
       issue({ number: 200, labels: ["epic", "phase:2", "plan-approved"], status: "In Progress" }),
