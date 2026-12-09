@@ -1,3 +1,4 @@
+import { realpathSync } from "node:fs";
 import { resolve, sep } from "node:path";
 import type { Exec } from "./exec.ts";
 import type { Endpoint } from "./repo-config.ts";
@@ -99,28 +100,49 @@ export function clashCheck(clashes: string[]): (() => Promise<string>) | null {
 /** How long one GET to the tunnel may take before it counts as no answer. */
 export const TUNNEL_TIMEOUT_MS = 5_000;
 
+/** How long one read of the port's listeners may take; a read that hangs must not hang the tick. */
+export const LSOF_TIMEOUT_MS = 5_000;
+
+/** The canonical form of `p`, or `p` itself when it does not exist (yet). */
+function realpathOrSame(p: string): string {
+  try {
+    return realpathSync(p);
+  } catch {
+    return p;
+  }
+}
+
 export interface EndpointDeps {
   /** One GET to `url`; resolves with what came back, never rejects. */
   fetch: (url: string, timeoutMs: number) => Promise<TunnelAnswer>;
   exec: Exec;
   /** Where this instance's worktrees live: a listener started from inside it is ours. */
   worktreesDir: string;
+  /** Resolves symlinks in `worktreesDir`, because the port read reports canonical paths. */
+  realpath?: (p: string) => string;
 }
 
 /**
  * Why a session that needs the endpoint cannot start now, or null when it can: the tunnel must
  * answer, and the port must be free or held by a process started from one of this instance's
  * worktrees. Reads only: it never stops a process and never touches the tunnel.
+ *
+ * Known limit: a listener owned by another user is not visible to `lsof` without privileges, so
+ * such a port reads as free; the session's own start then fails, as it does today.
  */
 export async function checkEndpoint(e: Endpoint, d: EndpointDeps): Promise<string | null> {
   const tunnel = tunnelVerdict(e.url, await d.fetch(e.url, TUNNEL_TIMEOUT_MS), e.offline);
   if (tunnel) return tunnel;
-  const listening = await d.exec("lsof", ["-nP", `-iTCP:${e.port}`, "-sTCP:LISTEN", "-Fp"]);
-  for (const pid of parseListenerPids(listening.stdout)) {
+  const lsof = { timeoutMs: LSOF_TIMEOUT_MS };
+  const listening = await d.exec("lsof", ["-nP", `-iTCP:${e.port}`, "-sTCP:LISTEN", "-Fp"], lsof);
+  const pids = parseListenerPids(listening.stdout);
+  if (pids.length === 0) return null;
+  const worktreesDir = (d.realpath ?? realpathOrSame)(d.worktreesDir);
+  for (const pid of pids) {
     const cwd = parseCwd(
-      (await d.exec("lsof", ["-a", "-p", String(pid), "-d", "cwd", "-Fn"])).stdout,
+      (await d.exec("lsof", ["-a", "-p", String(pid), "-d", "cwd", "-Fn"], lsof)).stdout,
     );
-    if (cwd && isInside(cwd, d.worktreesDir)) continue;
+    if (cwd && isInside(cwd, worktreesDir)) continue;
     return `port ${e.port} held by pid ${pid} (${cwd ?? "working directory unknown"})`;
   }
   return null;
@@ -141,8 +163,21 @@ export async function realTunnelFetch(url: string, timeoutMs: number): Promise<T
     await r.body?.cancel();
     return { kind: "response", status: r.status, headers };
   } catch (e) {
-    return { kind: "error", message: e instanceof Error ? e.message : String(e) };
+    return { kind: "error", message: fetchErrorMessage(e, timeoutMs) };
   }
+}
+
+/**
+ * A failed GET in words an operator can act on: a timeout says how long was waited, and a
+ * connection error carries the code of its cause, which the bare "fetch failed" hides.
+ */
+function fetchErrorMessage(e: unknown, timeoutMs: number): string {
+  if (!(e instanceof Error)) return String(e);
+  if (e.name === "TimeoutError") return `no answer in ${timeoutMs} ms`;
+  const cause: unknown = e.cause;
+  const code =
+    typeof cause === "object" && cause !== null && "code" in cause ? cause.code : undefined;
+  return typeof code === "string" ? `${e.message} (${code})` : e.message;
 }
 
 /**

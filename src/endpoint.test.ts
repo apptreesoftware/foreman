@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   checkEndpoint,
   clashCheck,
@@ -8,6 +8,7 @@ import {
   otherEndpoints,
   parseCwd,
   parseListenerPids,
+  realTunnelFetch,
   type TunnelAnswer,
   tunnelVerdict,
 } from "./endpoint.ts";
@@ -148,15 +149,19 @@ describe("checkEndpoint", () => {
   };
   const up: TunnelAnswer = { kind: "response", status: 502, headers: {} };
   /** `listeners` maps a pid on the port to its working directory. */
-  const deps = (answer: TunnelAnswer, listeners: Record<number, string> = {}) => {
+  const deps = (
+    answer: TunnelAnswer,
+    listeners: Record<number, string> = {},
+    over: Partial<EndpointDeps> = {},
+  ) => {
     const ran: string[] = [];
     const d: EndpointDeps = {
       fetch: async (url, timeoutMs) => {
         ran.push(`GET ${url} ${timeoutMs}`);
         return answer;
       },
-      exec: async (cmd, args) => {
-        ran.push(`${cmd} ${args.join(" ")}`);
+      exec: async (cmd, args, opts) => {
+        ran.push(`${cmd} ${args.join(" ")} timeoutMs=${opts?.timeoutMs}`);
         if (args.includes("-sTCP:LISTEN")) {
           const out = Object.keys(listeners)
             .map((p) => `p${p}\nf9\n`)
@@ -168,6 +173,7 @@ describe("checkEndpoint", () => {
         return { code: 0, stdout: `p${pid}\nfcwd\nn${listeners[pid]}\n`, stderr: "" };
       },
       worktreesDir: "/work/clone/.worktrees",
+      ...over,
     };
     return { d, ran };
   };
@@ -177,11 +183,45 @@ describe("checkEndpoint", () => {
     expect(await checkEndpoint(endpoint, d)).toBeNull();
     expect(ran).toEqual([
       "GET https://app.example.dev 5000",
-      "lsof -nP -iTCP:3101 -sTCP:LISTEN -Fp",
+      "lsof -nP -iTCP:3101 -sTCP:LISTEN -Fp timeoutMs=5000",
     ]);
   });
   it("passes when the listener was started from one of this instance's worktrees", async () => {
-    const { d } = deps(up, { 4021: "/work/clone/.worktrees/12" });
+    const { d, ran } = deps(up, { 4021: "/work/clone/.worktrees/12" });
+    expect(await checkEndpoint(endpoint, d)).toBeNull();
+    expect(ran).toEqual([
+      "GET https://app.example.dev 5000",
+      "lsof -nP -iTCP:3101 -sTCP:LISTEN -Fp timeoutMs=5000",
+      "lsof -a -p 4021 -d cwd -Fn timeoutMs=5000",
+    ]);
+  });
+  it("knows its own listener when the worktrees directory is reached through a symlink", async () => {
+    // lsof reports the canonical path, whatever path the instance was configured with.
+    const canonical: Record<string, string> = { "/link/.worktrees": "/real/.worktrees" };
+    const asked: string[] = [];
+    const over: Partial<EndpointDeps> = {
+      worktreesDir: "/link/.worktrees",
+      realpath: (p) => {
+        asked.push(p);
+        return canonical[p] ?? p;
+      },
+    };
+    const { d } = deps(up, { 4021: "/real/.worktrees/12", 4022: "/real/.worktrees/13" }, over);
+    expect(await checkEndpoint(endpoint, d)).toBeNull();
+    expect(asked).toEqual(["/link/.worktrees"]);
+    const foreign = deps(up, { 977: "/real/elsewhere" }, over);
+    expect(await checkEndpoint(endpoint, foreign.d)).toBe(
+      "port 3101 held by pid 977 (/real/elsewhere)",
+    );
+  });
+  it("falls back to the configured path when the worktrees directory does not exist yet", async () => {
+    const { d } = deps(
+      up,
+      { 4021: "/no/such/dir/.worktrees/12" },
+      {
+        worktreesDir: "/no/such/dir/.worktrees",
+      },
+    );
     expect(await checkEndpoint(endpoint, d)).toBeNull();
   });
   it("fails, naming the process and where it runs, when something else holds the port", async () => {
@@ -196,6 +236,75 @@ describe("checkEndpoint", () => {
       "tunnel offline: https://app.example.dev (timed out)",
     );
     expect(ran).toEqual(["GET https://app.example.dev 5000"]);
+  });
+});
+
+describe("realTunnelFetch", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("makes one plain GET, follows no redirect, and carries the status and lowercased headers", async () => {
+    const calls: Array<{ url: unknown; init: Record<string, unknown> }> = [];
+    let cancelled = false;
+    vi.stubGlobal("fetch", async (url: unknown, init: Record<string, unknown>) => {
+      calls.push({ url, init });
+      return {
+        status: 404,
+        headers: {
+          forEach: (each: (value: string, key: string) => void) => {
+            each("OFFLINE_3200", "X-Tunnel-Error");
+            each("text/html", "Content-Type");
+          },
+        },
+        body: {
+          cancel: async () => {
+            cancelled = true;
+          },
+        },
+      };
+    });
+    expect(await realTunnelFetch(URL, 5_000)).toEqual({
+      kind: "response",
+      status: 404,
+      headers: { "x-tunnel-error": "OFFLINE_3200", "content-type": "text/html" },
+    });
+    expect(cancelled).toBe(true);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.url).toBe(URL);
+    expect(calls[0]?.init.method).toBe("GET");
+    expect(calls[0]?.init.redirect).toBe("manual");
+    expect(calls[0]?.init.signal).toBeInstanceOf(AbortSignal);
+    // Nothing else goes out: no credentials, no headers, no body.
+    expect(Object.keys(calls[0]?.init ?? {}).sort()).toEqual(["method", "redirect", "signal"]);
+  });
+  it("names the connection error's code when the request never got an answer", async () => {
+    vi.stubGlobal("fetch", async () => {
+      throw new TypeError("fetch failed", {
+        cause: Object.assign(new Error("getaddrinfo ENOTFOUND app.example.dev"), {
+          code: "ENOTFOUND",
+        }),
+      });
+    });
+    expect(await realTunnelFetch(URL, 5_000)).toEqual({
+      kind: "error",
+      message: "fetch failed (ENOTFOUND)",
+    });
+  });
+  it("keeps the bare message when the error has no coded cause", async () => {
+    vi.stubGlobal("fetch", async () => {
+      throw new TypeError("fetch failed", { cause: { code: 42 } });
+    });
+    expect(await realTunnelFetch(URL, 5_000)).toEqual({ kind: "error", message: "fetch failed" });
+  });
+  it("says how long it waited when the request timed out", async () => {
+    vi.stubGlobal("fetch", async () => {
+      throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
+    });
+    expect(await realTunnelFetch(URL, 5_000)).toEqual({
+      kind: "error",
+      message: "no answer in 5000 ms",
+    });
   });
 });
 
