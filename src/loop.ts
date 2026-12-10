@@ -1187,7 +1187,8 @@ export async function execute(
     }
     case "ci_rerun": {
       // Free recovery for a red PR: rerun the failed jobs, record it on the ledger so the budget
-      // is spent whatever happens next, and let the following ticks watch the checks.
+      // is spent, and let the following ticks watch the checks. A run still in progress is the
+      // one case that spends nothing.
       const runId = await gh.rerunFailedChecks(action.sha);
       if (runId === "running") {
         // A run for this commit is still going, so its failed jobs cannot be rerun yet. Writing the
