@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { comment, epic, issue, pr, snapshot } from "../test/helpers.ts";
 import { ciActions } from "./ci.ts";
+import { parseChecks } from "./github.ts";
 import { fmt } from "./ledger.ts";
+import { blockActions } from "./merge.ts";
 import { jobCandidates } from "./pick.ts";
 import { defaultRepoConfig } from "./repo-config.ts";
 
@@ -95,5 +97,44 @@ describe("jobCandidates on red CI", () => {
       prOver: { labels: [] },
     });
     expect(jobCandidates(unreviewed).map((c) => c.kind)).toEqual(["fix"]);
+  });
+});
+
+describe("red CI while other checks still run (#36)", () => {
+  // One job failed on a flake while another was still running. The rerun found no failed run to
+  // rerun, the budget was spent anyway, and the next tick blocked an approved, validated task.
+  const checks = parseChecks([
+    { status: "COMPLETED", conclusion: "FAILURE" },
+    { status: "IN_PROGRESS", conclusion: null },
+  ]);
+  const s = stalled({ prOver: { checks } });
+
+  it("plans no rerun, fix round or block while the run is incomplete", () => {
+    expect(checks).toBe("pending");
+    expect(ciActions(s)).toEqual([]);
+    expect(jobCandidates(s)).toEqual([]);
+    expect(blockActions(s)).toEqual([]);
+  });
+
+  it("does not block even when the rerun and every fix round are spent", () => {
+    const { fixRounds } = defaultRepoConfig().limits;
+    const spent = stalled({
+      prOver: { checks },
+      issueOver: {
+        comments: [
+          comment(fmt.claimed("mac-a", "2026-12-10T07:00:00Z", "builder", fixRounds)),
+          comment(fmt.released("mac-a", "done")),
+          comment(fmt.ciRerun("mac-a", SHA)),
+        ],
+      },
+    });
+    expect(ciActions(spent)).toEqual([]);
+    expect(jobCandidates(spent)).toEqual([]);
+    expect(blockActions(spent)).toEqual([]);
+    // The same ledger with the run complete and still red does block: the guard is the run's
+    // state, not the ledger.
+    expect(
+      blockActions({ ...spent, prs: spent.prs.map((p) => ({ ...p, checks: "failure" })) }),
+    ).toHaveLength(1);
   });
 });

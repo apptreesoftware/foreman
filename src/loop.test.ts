@@ -259,6 +259,48 @@ describe("execute", () => {
       `comment issue 1 ${fmt.ciRerun("mac-a", sha)}`,
     ]);
   });
+  it("ci_rerun: a run still in progress spends no budget and posts no ledger line", async () => {
+    const sha = "1111111111111111111111111111111111111111";
+    const i = issue({ number: 1, status: "In Review" });
+    const { gh, calls } = fakeGh([i]);
+    const running = {
+      ...gh,
+      rerunFailedChecks: async (s: string) => {
+        calls.push(`rerunFailedChecks ${s}`);
+        return "running" as const;
+      },
+    };
+    const r = await execute(
+      { type: "ci_rerun", pr: 9, issue: 1, sha },
+      ctx({ gh: running }),
+      snapshot({ issues: [i] }),
+    );
+    expect(r).toBe("noop");
+    // No ledger line: the one rerun per head commit is still owed, so the next tick tries again
+    // instead of escalating to a fix round or a block (#36).
+    expect(calls).toEqual([`rerunFailedChecks ${sha}`]);
+  });
+  it("ci_rerun: nothing rerunnable still spends the budget, so red CI escalates", async () => {
+    const sha = "1111111111111111111111111111111111111111";
+    const i = issue({ number: 1, status: "In Review" });
+    const { gh, calls } = fakeGh([i]);
+    const none = {
+      ...gh,
+      rerunFailedChecks: async (s: string) => {
+        calls.push(`rerunFailedChecks ${s}`);
+        return null;
+      },
+    };
+    await execute(
+      { type: "ci_rerun", pr: 9, issue: 1, sha },
+      ctx({ gh: none }),
+      snapshot({ issues: [i] }),
+    );
+    expect(calls).toEqual([
+      `rerunFailedChecks ${sha}`,
+      `comment issue 1 ${fmt.ciRerun("mac-a", sha)}`,
+    ]);
+  });
   it("skip_validator: names the skip-list labels the issue actually carries", async () => {
     const i = issue({
       number: 1,

@@ -1187,8 +1187,23 @@ export async function execute(
     }
     case "ci_rerun": {
       // Free recovery for a red PR: rerun the failed jobs, record it on the ledger so the budget
-      // is spent whatever happens next, and let the following ticks watch the checks.
+      // is spent, and let the following ticks watch the checks. A run still in progress is the
+      // one case that spends nothing.
       const runId = await gh.rerunFailedChecks(action.sha);
+      if (runId === "running") {
+        // A run for this commit is still going, so its failed jobs cannot be rerun yet. Writing the
+        // ledger line here once spent the only rerun on nothing and blocked the task (#36); the
+        // budget stays owed and a later tick reruns once the run completes.
+        log("info", "ci rerun deferred: a workflow run is still in progress", {
+          issue: action.issue,
+          pr: action.pr,
+          sha: action.sha,
+        });
+        return "noop";
+      }
+      // A null run id still spends the budget: nothing for this commit can be rerun (a cancelled
+      // run, a check from another app), and red CI that cannot be rerun must escalate to a fix
+      // round, not sit at idle. Writing the line unconditionally also ends the 403 loop of #5.
       await gh.comment("issue", action.issue, fmt.ciRerun(cfg.host, action.sha));
       log("info", runId === null ? "no workflow run to rerun" : "ci rerun requested", {
         issue: action.issue,
