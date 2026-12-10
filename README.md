@@ -230,6 +230,10 @@ Every `pollSeconds` (default 300) the daemon wakes and runs one iteration:
 4. **CI rerun.** For every in-review PR whose checks are `failure`, with no open claim, no
    `blocked` label and no paused epic, the foreman reruns the failed jobs of the newest workflow
    run for the PR's head commit and comments `ci rerun by foreman@<host> for <sha>` on the issue.
+   Checks read `failure` only once every check has completed: a red job beside one still running
+   reads `pending`, so nothing reruns, fixes or blocks a run that cannot be rerun yet. If a
+   workflow run for the commit is still in progress when the rerun fires, the foreman writes no
+   ledger line and tries again on a later tick.
    `limits.ciReruns` (1) per head sha, counted from that ledger comment, so a push starts the
    budget over and a daemon restart does not forget. This is the cheap half of red-CI recovery:
    most failures are flakes, and a rerun costs runner time and no model tokens. The expensive half

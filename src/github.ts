@@ -40,8 +40,11 @@ export function parseChecks(
     "STARTUP_FAILURE",
     "ERROR",
   ]);
-  if (rollup.some((c) => c.conclusion && bad.has(c.conclusion))) return "failure";
+  // Pending wins over a red conclusion: until every check completes, the run cannot be rerun and
+  // may still be producing results. Reporting red early once fired a rerun that found nothing to
+  // rerun, spent the budget, and blocked an approved task on a flake (#36).
   if (rollup.some((c) => c.status !== "COMPLETED")) return "pending";
+  if (rollup.some((c) => c.conclusion && bad.has(c.conclusion))) return "failure";
   return "success";
 }
 
@@ -467,14 +470,16 @@ export class GitHub {
   }
 
   /**
-   * Reruns the failed jobs of the newest FAILED workflow run for `sha`, and answers with its run id
-   * (or null when GitHub has no failed run for that commit). Filtered on `status=failure`, because
+   * Reruns the failed jobs of the newest FAILED workflow run for `sha`, and answers with its run id.
+   * With no failed run it answers "running" when some run for the commit has not completed (the
+   * caller waits and spends no budget, #36), else null: nothing here can be rerun, so the caller
+   * spends the budget and red CI escalates. Filtered on `status=failure`, because
    * the newest run for a sha is often a skipped or green workflow, and rerunning one of those is a
    * 403 ("This workflow run cannot be retried") that threw before the ledger line was written, so
    * the daemon retried it every tick. REST rather than GraphQL on purpose: the
    * tick's GraphQL budget is for the board reads, and this only fires on a red PR.
    */
-  async rerunFailedChecks(sha: string): Promise<number | null> {
+  async rerunFailedChecks(sha: string): Promise<number | "running" | null> {
     const found = (
       await this.gh([
         "api",
@@ -483,7 +488,17 @@ export class GitHub {
         ".workflow_runs[0].id // empty",
       ])
     ).trim();
-    if (!found) return null;
+    if (!found) {
+      const running = (
+        await this.gh([
+          "api",
+          `repos/${this.cfg.repo}/actions/runs?head_sha=${sha}&per_page=100`,
+          "--jq",
+          '[.workflow_runs[] | select(.status != "completed")] | length',
+        ])
+      ).trim();
+      return Number(running) > 0 ? "running" : null;
+    }
     await this.write([
       "api",
       "--method",
