@@ -1,6 +1,15 @@
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, linkSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import {
+  closeSync,
+  existsSync,
+  fstatSync,
+  linkSync,
+  openSync,
+  readFileSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 
 /** One daemon per instance: the file holds the pid of the daemon that serves it. */
@@ -111,8 +120,8 @@ function takeOver(
   while (!tryLink(temp, breakPath)) {
     // A process killed inside its takeover leaves the file behind; it must not block for ever.
     try {
-      const before = statSync(breakPath);
-      if (Date.now() - before.mtimeMs > BREAK_ABANDONED_MS) {
+      const before = identify(breakPath);
+      if (before && Date.now() - before.mtimeMs > BREAK_ABANDONED_MS) {
         pause("abandon");
         // Another starter may have cleared it and linked its own since: remove only the file we
         // judged abandoned, never a live takeover's.
@@ -124,14 +133,15 @@ function takeOver(
     if (Date.now() > deadline) return "gave-up";
     sleepMs(5);
   }
-  // The break file is a hard link of our temp file: same inode, and no window to stat it gone.
-  const mine = statSync(temp);
+  // The break file is a hard link of our temp file: same inode and contents (our pid), and no
+  // window to read it gone.
+  const mine = identify(temp);
   try {
     pause("takeover");
     if (existsSync(path) && holderOf(path) === seen) removeIfExists(path);
     return tryLink(temp, path) ? "taken" : "lost";
   } finally {
-    removeIfSame(breakPath, mine);
+    if (mine) removeIfSame(breakPath, mine);
   }
 }
 
@@ -143,13 +153,41 @@ function removeIfExists(path: string): void {
   }
 }
 
-/** Unlinks `path` only while it is still the file `was` describes; already gone is success. */
-function removeIfSame(path: string, was: { ino: number; dev: number }): void {
+/**
+ * Which file is at `path` now: its inode, device, age and contents, all read through one open
+ * descriptor so they describe the same file. The inode alone is not enough: Linux hands a
+ * just-deleted file's inode to the next file created, so a break file another starter linked a
+ * moment later can carry the inode of the one it replaced. The contents are the creator's pid,
+ * which two live starters never share. Null when the file is gone.
+ */
+interface FileIdentity {
+  ino: number;
+  dev: number;
+  mtimeMs: number;
+  body: string;
+}
+
+function identify(path: string): FileIdentity | null {
+  let fd: number;
   try {
-    const now = statSync(path);
-    if (now.ino === was.ino && now.dev === was.dev) unlinkSync(path);
+    fd = openSync(path, "r");
   } catch (e) {
-    if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw e;
+  }
+  try {
+    const st = fstatSync(fd);
+    return { ino: st.ino, dev: st.dev, mtimeMs: st.mtimeMs, body: readFileSync(fd, "utf8") };
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** Unlinks `path` only while it is still the file `was` describes; already gone is success. */
+function removeIfSame(path: string, was: FileIdentity): void {
+  const now = identify(path);
+  if (now && now.ino === was.ino && now.dev === was.dev && now.body === was.body) {
+    removeIfExists(path);
   }
 }
 
