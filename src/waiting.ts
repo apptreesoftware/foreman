@@ -24,6 +24,11 @@ export interface WaitingInput {
   cap: number;
   /** Why roles that need the repository's endpoint cannot start a session; null or absent when they can. */
   endpoint?: string | null;
+  /**
+   * Issues held this tick because a session process for them is still alive (issue #22), each
+   * with one of those pids; absent or empty when none is.
+   */
+  liveSessions?: ReadonlyArray<{ issue: number; pid: number }>;
 }
 
 const ORDER = new Map(WAIT_KINDS.map((k, i) => [k, i]));
@@ -75,6 +80,13 @@ export function describeWaiting(
   const out: WaitItem[] = [...liveWaits(i)];
   if (i.endpoint)
     out.push({ kind: "endpoint", subject: "endpoint", detail: i.endpoint, since: null });
+  for (const l of i.liveSessions ?? [])
+    out.push({
+      kind: "live_session",
+      subject: `#${l.issue}`,
+      detail: `a session for #${l.issue} is still running (pid ${l.pid}); nothing new starts on it until it exits`,
+      since: null,
+    });
   const byNumber = new Map(s.issues.map((x) => [x.number, x]));
   const isEpic = (n: number) => byNumber.get(n)?.labels.includes("epic") ?? false;
 

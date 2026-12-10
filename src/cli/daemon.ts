@@ -2,6 +2,7 @@ import { existsSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { loadConfig } from "../config.ts";
 import { Controller, Mutex } from "../control.ts";
+import { acquireDaemonLock, isForemanDaemon, LOCK_FILENAME, lockRefusal } from "../daemon-lock.ts";
 import { describeDoctorPage, readDoctorReport } from "../doctor.ts";
 import { clashCheck, endpointClashes, otherEndpoints } from "../endpoint.ts";
 import { realExec } from "../exec.ts";
@@ -15,6 +16,7 @@ import { buildSnapshot, ensureLogin, realCtx, runForever, runOnce } from "../loo
 import { applyUnblock, applyUnblockToBoard } from "../needs-you.ts";
 import { describeNext } from "../next.ts";
 import { applyOwnerAction, applyOwnerActionToBoard } from "../owner.ts";
+import { pidAlive } from "../pid-alive.ts";
 import { checkEnv, preflight } from "../preflight.ts";
 import { loadRepoConfigSafe, resolveTargetBranch } from "../repo-config.ts";
 import { boardTitles, describeSessionHistory } from "../session-history.ts";
@@ -46,6 +48,22 @@ export async function runDaemon(
     process.stderr.write(`foreman: project is not set; run foreman -p ${instance.name} init\n`);
     process.exit(2);
   }
+  // One daemon per instance. Two each resume the other's open claims and start a second builder
+  // in the same worktree (issue #22: launchd's daemon and one from `foreman start` on 2026-12-01).
+  // Taken before anything touches the clone, so a refused copy that launchd restarts every
+  // minute does not pull the shared clone each time.
+  // A live pid that is not a foreman daemon is a reused pid, and its lock is stale.
+  const daemonLock =
+    o.once && o.dryRun
+      ? null
+      : acquireDaemonLock(STATE_DIR, process.pid, pidAlive, isForemanDaemon);
+  if (daemonLock && !daemonLock.ok) {
+    process.stderr.write(
+      `${lockRefusal(instance.name, daemonLock.holder, join(STATE_DIR, LOCK_FILENAME), daemonLock.takingOver)}\n`,
+    );
+    process.exit(2);
+  }
+  if (daemonLock?.ok) process.on("exit", () => daemonLock.release());
   // Spec §4.4: the launchd wrapper this daemon replaced pulled the clone before starting, and
   // nothing else updates it — `config.json` is read once per process from `repoDir` and the hooks
   // resolve under it, so without this a merged PR that changes either takes effect only after a

@@ -38,6 +38,7 @@ import type { HookName, HookResult } from "./hooks.ts";
 import { fileHookLog, parseSessionEnv, runHook } from "./hooks.ts";
 import { prLookupWanted, resolveLookup } from "./issue-prs.ts";
 import { fmt, openClaim, parseClaim, planAppliedAt, plannerStage } from "./ledger.ts";
+import { ledgerSessionIds, liveSessionPids } from "./live-session.ts";
 import { log } from "./log.ts";
 import { createNotifier, type NotifyPort, noopNotify } from "./notify.ts";
 import {
@@ -147,6 +148,11 @@ export interface Ctx {
    * `runOnce` starts it in the background whenever `doctorHash` changes, never gating a claim.
    */
   doctor?: () => Promise<DoctorReport>;
+  /**
+   * Pids of live `claude` processes carrying any of these session ids. Absent means none, which
+   * is every test that does not care; the real context asks `ps`.
+   */
+  liveSessions?: (ids: string[]) => Promise<number[]>;
 }
 
 export function realCtx(
@@ -198,6 +204,10 @@ export function realCtx(
       realEnsureWorktree(c, issue, branch, exec, undefined, repo.setup, ctx.targetBranch),
     removeWorktree: realRemoveWorktree,
     transcriptExists: (w, s) => existsSync(transcriptPath(w, s)),
+    liveSessions: async (ids) => {
+      const ps = await realExec("ps", ["-axo", "pid=,command="]);
+      return ps.code === 0 ? liveSessionPids(ps.stdout, ids) : [];
+    },
     now: () => new Date().toISOString(),
     repo,
     targetBranch,
@@ -528,7 +538,8 @@ async function blockOnSetupFailure(
   ctx.state?.patch({ current: null });
 }
 
-async function runRole(ctx: Ctx, r: RunRole): Promise<void> {
+/** Resolves "skipped" when the live-session backstop started nothing; undefined otherwise. */
+async function runRole(ctx: Ctx, r: RunRole): Promise<"skipped" | undefined> {
   const { cfg, gh } = ctx;
   if (ctx.dryRun) {
     log("info", "dry-run: would dispatch", {
@@ -539,6 +550,19 @@ async function runRole(ctx: Ctx, r: RunRole): Promise<void> {
       resume: r.resumeSessionId,
     });
     return;
+  }
+  // Issue #22: a session process for this issue is still running (a second daemon started it,
+  // or this daemon lost track of it). Starting another would put two sessions in one worktree.
+  // Start nothing and leave the claim open; the next tick looks again. Never kill it.
+  // runOnce already plans around such an issue; this is the backstop for one that started since.
+  const live = ctx.liveSessions ? await ctx.liveSessions(ledgerSessionIds(r.issue.comments)) : [];
+  if (live.length > 0) {
+    log("warn", "live session for this issue; not starting another", {
+      issue: r.issue.number,
+      role: r.role,
+      pids: live,
+    });
+    return "skipped";
   }
   const prs = await gh.listOpenPRs();
   const branch =
@@ -1281,7 +1305,7 @@ export async function execute(
         issue.status !== "In Progress"
       )
         await setStatus(ctx, issue, "In Progress");
-      await runRole(ctx, {
+      const ran = await runRole(ctx, {
         issue,
         role: action.role,
         pr: action.pr,
@@ -1293,7 +1317,8 @@ export async function execute(
             ? "Read the PR review and the latest validator comment; address every item."
             : "",
       });
-      return "stop";
+      // A skipped start is not work: counting it would re-tick at once while the process lives.
+      return ran === "skipped" ? "noop" : "stop";
     }
     case "resume": {
       const issue = await issueFor(ctx, action.issue, snapshot);
@@ -1301,7 +1326,7 @@ export async function execute(
       // ledger yet, so the ledger still reads that stage. The note is passed again because a
       // session resumed into a fresh one (no transcript) has no context that holds it.
       const planner = action.role === "planner" ? plannerStageNote(ctx, issue) : null;
-      await runRole(ctx, {
+      const ran = await runRole(ctx, {
         issue,
         role: action.role,
         pr: action.pr,
@@ -1310,7 +1335,7 @@ export async function execute(
         notes: planner?.notes ?? "",
         ...(planner ? { stage: planner.stage } : {}),
       });
-      return "stop";
+      return ran === "skipped" ? "noop" : "stop";
     }
     case "phase_close":
     case "plan": {
@@ -1477,29 +1502,61 @@ export async function runOnce(ctx: Ctx): Promise<TickOutcome> {
   } catch (e) {
     log("warn", "decision resume failed", { error: e instanceof Error ? e.message : String(e) });
   }
+  // Issues a live session process holds this tick (issue #22), with one of its pids.
+  const held = new Map<number, number>();
+  let waitingRoles: ReadonlySet<Role> = new Set();
+  const replan = () => plan(snapshot, ctx.repo, waitingRoles, new Set(held.keys()));
   let actions = plan(snapshot, ctx.repo);
   // Checked only on a tick that would start a session needing it, so an idle board makes no
   // request. A dry run starts nothing and so checks nothing.
   let endpointWait: string | null = null;
+  let endpointChecked = false;
   const endpoint = ctx.repo.endpoint;
   const needsEndpoint = (a: Action) =>
     (a.type === "claim" || a.type === "resume") &&
     endpoint !== undefined &&
     endpoint.roles.some((role) => role === a.role);
-  if (endpoint && ctx.checkEndpoint && !ctx.dryRun && actions.some(needsEndpoint)) {
-    try {
-      endpointWait = await ctx.checkEndpoint(endpoint);
-    } catch (e) {
-      // Starting a session blind is the failure this exists to prevent.
-      endpointWait = `endpoint check failed: ${e instanceof Error ? e.message : String(e)}`;
+  // Each round either checks the endpoint once or holds one more issue, so this ends.
+  for (;;) {
+    if (
+      endpoint &&
+      ctx.checkEndpoint &&
+      !ctx.dryRun &&
+      !endpointChecked &&
+      actions.some(needsEndpoint)
+    ) {
+      endpointChecked = true;
+      try {
+        endpointWait = await ctx.checkEndpoint(endpoint);
+      } catch (e) {
+        // Starting a session blind is the failure this exists to prevent.
+        endpointWait = `endpoint check failed: ${e instanceof Error ? e.message : String(e)}`;
+      }
+      if (endpointWait) {
+        log("info", "endpoint not reachable; holding the roles that need it", {
+          reason: endpointWait,
+          roles: endpoint.roles,
+        });
+        waitingRoles = new Set(endpoint.roles);
+        actions = replan();
+        continue;
+      }
     }
-    if (endpointWait) {
-      log("info", "endpoint not reachable; holding the roles that need it", {
-        reason: endpointWait,
-        roles: endpoint.roles,
-      });
-      actions = plan(snapshot, ctx.repo, new Set(endpoint.roles));
-    }
+    // Issue #22: a session process for the issue a resume or claim would start is still alive,
+    // and starting another would put two sessions in one worktree. Hold that issue and plan the
+    // rest of the tick, so merges, reruns and other claims carry on while it runs.
+    const start = actions.find(
+      (a): a is Extract<Action, { type: "claim" | "resume" }> =>
+        (a.type === "claim" || a.type === "resume") && !held.has(a.issue),
+    );
+    const comments = snapshot.issues.find((i) => i.number === start?.issue)?.comments ?? [];
+    const ids = ledgerSessionIds(comments);
+    if (!start || !ctx.liveSessions || ids.length === 0) break;
+    const pid = (await ctx.liveSessions(ids))[0];
+    if (pid === undefined) break;
+    log("warn", "live session for this issue; holding it this tick", { issue: start.issue, pid });
+    held.set(start.issue, pid);
+    actions = replan();
   }
   const names = actions.map((a) =>
     // Every non-idle Action variant carries either "issue" or "epic" — never neither — so a
@@ -1518,6 +1575,7 @@ export async function runOnce(ctx: Ctx): Promise<TickOutcome> {
       todayCount: today.count,
       cap: capFor(ctx),
       endpoint: endpointWait,
+      liveSessions: [...held].map(([issue, pid]) => ({ issue, pid })),
     },
     { sessions, merges: readMerges(ctx.stateDir), prLookup: ctx.state?.get().prLookup },
     ctx.repo,
@@ -1572,7 +1630,8 @@ export async function runOnce(ctx: Ctx): Promise<TickOutcome> {
   }
   // No fingerprint while roles wait on the endpoint: nothing on GitHub changes meanwhile, and an
   // idle backoff would notice the endpoint's return, and clear the Waiting row, far too late.
-  if (endpointWait) return { didWork, action: worked };
+  // Nor while an issue is held on a live session: its process exiting changes nothing on GitHub.
+  if (endpointWait || held.size > 0) return { didWork, action: worked };
   return { didWork, action: worked, fingerprint: snapshotFingerprint(snapshot) };
 }
 

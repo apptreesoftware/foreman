@@ -9,6 +9,7 @@ import type { Instance } from "../instance.ts";
 import { launchdInstalled, launchdUid } from "../launchd-status.ts";
 import { buildSnapshot, realCtx } from "../loop.ts";
 import { describeNext, formatNext } from "../next.ts";
+import { pidAlive } from "../pid-alive.ts";
 import type { InterruptInput } from "../release.ts";
 import { ledgerInterrupt } from "../release.ts";
 import { loadRepoConfigSafe, resolveTargetBranch } from "../repo-config.ts";
@@ -19,15 +20,6 @@ import { basicAuthorization } from "../web.ts";
 import { launchdLabel } from "./launchd.ts";
 
 export type CtlCommand = "status" | "next" | "stop" | "abort" | "go" | "model" | "effort" | "cap";
-
-function pidAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 export async function runCtl(
   instance: Instance,

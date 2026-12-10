@@ -3,8 +3,13 @@ import type { Action, Issue, Snapshot } from "./types.ts";
 
 type ResumeAction = Extract<Action, { type: "resume" }>;
 
-export function resumeAction(s: Snapshot): ResumeAction | null {
+/** This host's first open claim whose issue is not in `held` (a live session process owns it). */
+export function resumeAction(
+  s: Snapshot,
+  held: ReadonlySet<number> = new Set(),
+): ResumeAction | null {
   for (const i of s.issues) {
+    if (held.has(i.number)) continue;
     const open = openClaim(i.comments);
     if (!open || open.claim.host !== s.host || i.state !== "OPEN") continue;
     const pr = s.prs.find((p) => p.issue === i.number)?.number ?? null;

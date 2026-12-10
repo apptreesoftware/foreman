@@ -458,3 +458,24 @@ describe("endpoint in Waiting", () => {
     expect(describeWaiting(snapshot(), INPUT).some((i) => i.kind === "endpoint")).toBe(false);
   });
 });
+
+describe("live sessions in Waiting (issue #22)", () => {
+  const INPUT = { host: "mac-a", preflight: null, stopPresent: false, todayCount: 0, cap: 10 };
+  it("lists each issue held on a running session as a row, not a banner", () => {
+    const items = describeWaiting(snapshot(), { ...INPUT, liveSessions: [{ issue: 11, pid: 42 }] });
+    expect(items.filter((i) => i.kind === "live_session")).toEqual([
+      {
+        kind: "live_session",
+        subject: "#11",
+        detail:
+          "a session for #11 is still running (pid 42); nothing new starts on it until it exits",
+        since: null,
+      },
+    ]);
+  });
+  it("lists nothing when no issue is held", () => {
+    expect(describeWaiting(snapshot(), { ...INPUT, liveSessions: [] })).toEqual(
+      describeWaiting(snapshot(), INPUT),
+    );
+  });
+});

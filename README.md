@@ -172,6 +172,14 @@ names — so the API-billing variables never reach it; and if one is set anyway,
 to start and exits 2. The `PATH` includes the directory of the `node` that ran `launchd install`,
 so role sessions on an `nvm`-only Mac still find `node` and `npx`.
 
+One daemon serves an instance at a time, and the package enforces it. `foreman run` takes
+`~/.foreman/<name>/daemon.lock`; a second one exits 2 naming the pid that holds it. A lock left by a
+daemon that was killed outright is taken over once that pid is gone. `foreman start` and `restart`
+leave an instance whose launchd agent is installed to launchd: `start` refuses and prints the
+`launchctl kickstart -k` line, and `restart` stops the daemon and lets launchd bring it back. Last
+line of defence: the foreman never starts or resumes a session while a `claude` process carrying one
+of that issue's session ids is still alive; it leaves the claim open and looks again next tick.
+
 ### Building on a branch other than the default
 
 By default the foreman builds into the repository's GitHub default branch. To build a long-lived
@@ -1000,7 +1008,8 @@ All of these work from any terminal on the Mac. Inside a configured `repoDir` yo
 - **Stop the launchd agent entirely:** `launchctl bootout gui/$(id -u)/com.apptreesoftware.foreman.widgets`,
   or `foreman -p widgets launchd uninstall`.
 
-`foreman start` refuses when the daemon recorded in `state.json` is still alive, and `status` warns
+`foreman start` refuses when the daemon recorded in `state.json` is still alive (or launchd manages the
+instance), and `status` warns
 when the web port is held by a different process — the symptom of a stale daemon serving a frozen
 page while a newer one does the work. A killed daemon (`kill -9`) does no bookkeeping: `status`
 then shows `CRASHED` and, if the child is still alive, `ORPHAN child <pid>`; `stop` or `abort`
