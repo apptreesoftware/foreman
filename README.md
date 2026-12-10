@@ -314,7 +314,7 @@ Every `pollSeconds` (default 300) the daemon wakes and runs one iteration:
    which changes nothing on the board, so the next tick plans the epic again; that session is told
    it is in the draft stage and builds the plan from the research file. The stage is read from
    the epic's ledger, so a planner stopped or blocked after the research stage restarts at the
-   draft and keeps its research, which is part of the plan PR. An epic in the draft stage returns to research only after a plan is drafted. Labelling the epic `plan-approved` merges the plan PR and applies the plan (step 5),
+   draft and keeps its research, which is part of the plan PR. An epic in the draft stage returns to research only after a plan is drafted. A planner or phase-closer that ends `blocked` leaves the epic `blocked`; the foreman starts nothing more on it until the owner removes the label, and Waiting says so. Labelling the epic `plan-approved` merges the plan PR and applies the plan (step 5),
    clears `needs-owner` and puts the epic back In Progress. Re-adding `agent-ready` asks for a
    re-plan. Applying a plan reads `<plans.dir>/<date>-phase-NN-plan.issues.json` from the default
    branch on `origin`, so the clone never has to be pulled by hand. If the file is not there yet,

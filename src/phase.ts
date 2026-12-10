@@ -155,6 +155,10 @@ export function nextUnplannedEpic(epics: Epic[]): Epic | null {
           e.labels.includes("agent-ready") &&
           !e.labels.includes("plan-approved") &&
           !e.labels.includes("needs-owner") &&
+          // A planner that ended blocked waits for the owner's Unblock, as a blocked task does.
+          // Without this the next tick planned it again, with a "blocked" notification each time,
+          // until the daily session cap.
+          !e.labels.includes("blocked") &&
           e.status !== "In Review",
       )
       .sort((a, b) => a.phase - b.phase)[0] ?? null
@@ -305,6 +309,7 @@ export function phaseActions(s: Snapshot): Action[] {
       e.state === "OPEN" &&
       e.status !== "In Review" &&
       !e.labels.includes("needs-owner") &&
+      !e.labels.includes("blocked") &&
       phaseComplete(e, s.issues)
     ) {
       out.push({ type: "phase_close", epic: e.number });
