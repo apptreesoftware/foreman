@@ -259,6 +259,48 @@ describe("execute", () => {
       `comment issue 1 ${fmt.ciRerun("mac-a", sha)}`,
     ]);
   });
+  it("ci_rerun: a run still in progress spends no budget and posts no ledger line", async () => {
+    const sha = "1111111111111111111111111111111111111111";
+    const i = issue({ number: 1, status: "In Review" });
+    const { gh, calls } = fakeGh([i]);
+    const running = {
+      ...gh,
+      rerunFailedChecks: async (s: string) => {
+        calls.push(`rerunFailedChecks ${s}`);
+        return "running" as const;
+      },
+    };
+    const r = await execute(
+      { type: "ci_rerun", pr: 9, issue: 1, sha },
+      ctx({ gh: running }),
+      snapshot({ issues: [i] }),
+    );
+    expect(r).toBe("noop");
+    // No ledger line: the one rerun per head commit is still owed, so the next tick tries again
+    // instead of escalating to a fix round or a block (#36).
+    expect(calls).toEqual([`rerunFailedChecks ${sha}`]);
+  });
+  it("ci_rerun: nothing rerunnable still spends the budget, so red CI escalates", async () => {
+    const sha = "1111111111111111111111111111111111111111";
+    const i = issue({ number: 1, status: "In Review" });
+    const { gh, calls } = fakeGh([i]);
+    const none = {
+      ...gh,
+      rerunFailedChecks: async (s: string) => {
+        calls.push(`rerunFailedChecks ${s}`);
+        return null;
+      },
+    };
+    await execute(
+      { type: "ci_rerun", pr: 9, issue: 1, sha },
+      ctx({ gh: none }),
+      snapshot({ issues: [i] }),
+    );
+    expect(calls).toEqual([
+      `rerunFailedChecks ${sha}`,
+      `comment issue 1 ${fmt.ciRerun("mac-a", sha)}`,
+    ]);
+  });
   it("skip_validator: names the skip-list labels the issue actually carries", async () => {
     const i = issue({
       number: 1,
@@ -2998,6 +3040,111 @@ describe("runOnce doctor", () => {
     );
     expect(runs).toBe(0);
     expect(mem.get().doctor ?? null).toBeNull();
+  });
+});
+
+describe("runOnce and a live session process (issue #22)", () => {
+  const okExec: Exec = async () => ({
+    code: 0,
+    stdout: '{"loggedIn":true,"authMethod":"claude.ai"}\nToken scopes: \'project\', \'repo\'\n',
+    stderr: "",
+  });
+  const SID = "11111111-1111-4111-8111-111111111111";
+  const claimed = () =>
+    issue({
+      number: 11,
+      status: "In Progress",
+      comments: [
+        comment(fmt.claimed("mac-a", hoursAgo(1), "builder", 1)),
+        comment(fmt.session(SID, "mac-a", "builder", 1)),
+      ],
+    });
+  const run = async (live: number[], issues = [claimed()]) => {
+    const spawned: string[][] = [];
+    const asked: string[][] = [];
+    const state = memState();
+    const { gh, calls } = fakeGh(issues);
+    const out = await runOnce(
+      ctx({
+        gh,
+        exec: okExec,
+        state: state.store,
+        spawn: async (cmd, args, opts) => {
+          spawned.push([cmd, ...args]);
+          return okSpawn({ outcome: "pr_opened", pr: 5, notes: "" })(cmd, args, opts);
+        },
+        liveSessions: async (ids) => {
+          asked.push(ids);
+          return ids.includes(SID) ? live : [];
+        },
+      }),
+    );
+    const board = state.get().board as Board | undefined;
+    return { spawned, asked, out, calls, waiting: board?.waiting ?? [] };
+  };
+  const resumedSid = (spawned: string[][]) => spawned.some((a) => a.includes(SID));
+
+  it("starts nothing on the held issue, does not count as work, and says why on the board", async () => {
+    const { spawned, asked, out, waiting } = await run([4242]);
+    expect(asked[0]).toEqual([SID]);
+    expect(spawned).toEqual([]);
+    expect(out.didWork).toBe(false);
+    // Like the endpoint wait: nothing on GitHub moves when the process exits, so no backoff.
+    expect(out.fingerprint).toBeUndefined();
+    expect(waiting.filter((w) => w.kind === "live_session")).toEqual([
+      {
+        kind: "live_session",
+        subject: "#11",
+        detail:
+          "a session for #11 is still running (pid 4242); nothing new starts on it until it exits",
+        since: null,
+      },
+    ]);
+  });
+
+  it("claims another issue ready to build in the same tick", async () => {
+    const { spawned, calls, out } = await run([4242], [claimed(), issue({ number: 12 })]);
+    expect(calls.some((c) => c.startsWith("comment issue 12 claimed by"))).toBe(true);
+    expect(calls.some((c) => c.startsWith("comment issue 11"))).toBe(false);
+    expect(resumedSid(spawned)).toBe(false);
+    expect(spawned.length).toBeGreaterThan(0);
+    expect(out.didWork).toBe(true);
+  });
+
+  it("resumes as usual when no such process is alive", async () => {
+    const { spawned, asked, waiting } = await run([]);
+    expect(asked[0]).toEqual([SID]);
+    expect(resumedSid(spawned)).toBe(true);
+    expect(waiting.some((w) => w.kind === "live_session")).toBe(false);
+  });
+});
+
+describe("execute and the live-session backstop (issue #22)", () => {
+  it("returns noop, not stop, when runRole skips a resume for a live session", async () => {
+    const SID = "22222222-2222-4222-8222-222222222222";
+    const claimed = issue({
+      number: 11,
+      status: "In Progress",
+      comments: [
+        comment(fmt.claimed("mac-a", hoursAgo(1), "builder", 1)),
+        comment(fmt.session(SID, "mac-a", "builder", 1)),
+      ],
+    });
+    const spawned: string[][] = [];
+    const r = await execute(
+      { type: "resume", issue: 11, role: "builder", sessionId: SID, pr: null },
+      ctx({
+        gh: fakeGh([claimed]).gh,
+        spawn: async (cmd, args, opts) => {
+          spawned.push([cmd, ...args]);
+          return okSpawn({ outcome: "pr_opened", pr: 5, notes: "" })(cmd, args, opts);
+        },
+        liveSessions: async () => [4242],
+      }),
+      snapshot({ issues: [claimed] }),
+    );
+    expect(r).toBe("noop");
+    expect(spawned).toEqual([]);
   });
 });
 

@@ -8,7 +8,8 @@ import { loadConfig } from "../config.ts";
 import { realExec } from "../exec.ts";
 import type { Instance } from "../instance.ts";
 import { listInstances, resolveInstance } from "../instance.ts";
-import { launchdInstalled } from "../launchd-status.ts";
+import { launchdInstalled, launchdUid } from "../launchd-status.ts";
+import { pidAlive } from "../pid-alive.ts";
 import { readState } from "../state-file.ts";
 import { parseCli, parsePhase, USAGE } from "./args.ts";
 import { runCtl } from "./ctl.ts";
@@ -17,21 +18,22 @@ import { runDoctorCommand } from "./doctor.ts";
 import { runHookCommand } from "./hooks.ts";
 import { addInstance, formatList, parseWebPort } from "./instances.ts";
 import { launchdInstall, launchdLabel, launchdUninstall } from "./launchd.ts";
-
-function pidAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-}
+import { launchdRestartMessage, startPlan } from "./start-plan.ts";
 
 /** Spawns `foreman -p <name> run` detached, with both streams appended to the instance's log. */
-function start(instance: Instance, out: (s: string) => void): number {
+async function start(instance: Instance, out: (s: string) => void): Promise<number> {
   const st = readState(instance.dir);
-  if (st && st.exitedAt === null && pidAlive(st.pid)) {
-    out(`daemon already running (pid ${st.pid}); use foreman -p ${instance.name} restart`);
+  const running = st && st.exitedAt === null && pidAlive(st.pid) ? st.pid : null;
+  const label = launchdLabel(instance.name);
+  const plan = startPlan(await launchdInstalled(label), running);
+  if (plan === "refuse-running") {
+    out(`daemon already running (pid ${running}); use foreman -p ${instance.name} restart`);
+    return 1;
+  }
+  if (plan === "refuse-launchd") {
+    out(
+      `launchd manages ${instance.name}: it starts the daemon itself. Use "launchctl kickstart -k gui/${launchdUid()}/${label}" to restart it now.`,
+    );
     return 1;
   }
   mkdirSync(join(instance.dir, "logs"), { recursive: true });
@@ -57,6 +59,15 @@ async function restart(instance: Instance, out: (s: string) => void): Promise<nu
   await runCtl(instance, "stop", { watch: false, json: false, value: null });
   const stopFile = join(instance.dir, "STOP");
   if (existsSync(stopFile)) unlinkSync(stopFile);
+  // A launchd-managed instance comes back by launchd's own restart; a second daemon from here
+  // would race it (issue #22).
+  if (await launchdInstalled(launchdLabel(instance.name))) {
+    // `ctl stop` reports a timed-out wait only in its output, so ask state.json directly.
+    const st = readState(instance.dir);
+    const exited = !st || st.exitedAt !== null || !pidAlive(st.pid);
+    out(launchdRestartMessage(instance.name, exited));
+    return 0;
+  }
   return start(instance, out);
 }
 

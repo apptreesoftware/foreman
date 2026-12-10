@@ -136,10 +136,18 @@ describe("pure parsers", () => {
         { status: "IN_PROGRESS", conclusion: null },
       ]),
     ).toBe("pending");
+    // A red check while others still run is not red yet: the run cannot be rerun until it
+    // completes, and a rerun, fix round or block on it spends the budget on nothing (#36).
     expect(
       parseChecks([
         { status: "COMPLETED", conclusion: "FAILURE" },
         { status: "IN_PROGRESS", conclusion: null },
+      ]),
+    ).toBe("pending");
+    expect(
+      parseChecks([
+        { status: "COMPLETED", conclusion: "FAILURE" },
+        { status: "COMPLETED", conclusion: "SUCCESS" },
       ]),
     ).toBe("failure");
     expect(parseChecks([{ status: "COMPLETED", conclusion: "SKIPPED" }])).toBe("success");
@@ -457,7 +465,25 @@ describe("GitHub writes", () => {
       return { code: 0, stdout: "", stderr: "" };
     };
     expect(await new GitHub(cfg, exec, false).rerunFailedChecks("deadbeef")).toBeNull();
-    expect(calls).toHaveLength(1);
+    expect(calls).toHaveLength(2);
+    expect(calls.some((c) => c.includes("POST"))).toBe(false);
+  });
+  it("rerunFailedChecks answers running when a run for the sha has not completed, and reruns nothing", async () => {
+    const calls: string[][] = [];
+    const exec: Exec = async (cmd, args) => {
+      calls.push([cmd, ...args]);
+      const running = args[1]?.includes("status=failure") ? "" : "1";
+      return { code: 0, stdout: running, stderr: "" };
+    };
+    expect(await new GitHub(cfg, exec, false).rerunFailedChecks("deadbeef")).toBe("running");
+    expect(calls[1]).toEqual([
+      "gh",
+      "api",
+      `repos/${cfg.repo}/actions/runs?head_sha=deadbeef&per_page=100`,
+      "--jq",
+      '[.workflow_runs[] | select(.status != "completed")] | length',
+    ]);
+    expect(calls.some((c) => c.includes("POST"))).toBe(false);
   });
   it("setStatus edits the project item with the option id", async () => {
     const calls: string[][] = [];
